@@ -407,7 +407,7 @@ internal sealed record ConnectionDiagnostics(string AccountName, DiagnosticCheck
 
 internal static class SecretRedactor
 {
-    private static readonly Regex Bearer = new(@"(?i)Bearer\s+\\S+", RegexOptions.Compiled);
+    private static readonly Regex Bearer = new(@"(?i)Bearer\s+\S+", RegexOptions.Compiled);
     private static readonly Regex SecretFields = new(@"(?i)(access_token|refresh_token|client_secret|authorization_code)\s*[:=]\s*[^\s,;&]+", RegexOptions.Compiled);
     public static string Redact(string value) => SecretFields.Replace(Bearer.Replace(value, "Bearer [REDACTED]"), "$1=[REDACTED]");
 }

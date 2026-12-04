@@ -2,7 +2,7 @@
 
 ## Goal
 
-Prepare a Windows x64 release that an amoCRM account administrator can install and authorize once, after which an ordinary Windows user can use the existing MicroSIP call workflow within the granted amoCRM permissions.
+Prepare a Windows x64 release whose initial integration creation/activation is performed by an amoCRM administrator, while each CRM user authorizes the enabled integration with their own amoCRM identity. API requests must run under that user's permissions; administrator OAuth tokens must not be shared with ordinary users.
 
 This release must not bypass amoCRM role permissions or reuse credentials from another account.
 
@@ -18,6 +18,8 @@ This release must not bypass amoCRM role permissions or reuse credentials from a
 ### 1. OAuth onboarding
 
 - Provide a guided administrator setup document.
+- Keep OAuth tokens per authorizing CRM user; do not design a shared administrator token for ordinary users.
+- Explain that DPAPI credentials are scoped to the current Windows user profile.
 - Keep OAuth Authorization Code flow supported.
 - Validate exact Redirect URI matching.
 - Explain that Client ID and Client Secret belong to the registered integration and must not be shared publicly.
@@ -50,7 +52,7 @@ This release must not bypass amoCRM role permissions or reuse credentials from a
 ## Acceptance criteria
 
 - Existing MicroSIP call-answer workflow remains intact.
-- OAuth setup can be completed by an administrator using the documented steps.
+- An administrator can create and activate the integration using the documented steps; each CRM user can authorize the enabled integration where amoCRM role policy permits.
 - The application distinguishes contact permission failures from lead permission failures.
 - Contact lookup and linked-lead resolution are verified against a test amoCRM account before release.
 - Lead-phone fallback is enabled only after API behavior and permissions are verified.
@@ -61,4 +63,5 @@ This release must not bypass amoCRM role permissions or reuse credentials from a
 
 - The source archive for 0.2.1 is stored in the repository as a ZIP. It must be unpacked and reviewed before implementation changes are made.
 - A real test account and an administrator willing to perform the initial integration setup are required to verify OAuth scopes and API behavior.
-- The user's current role can open deals and linked contact cards in the web UI, but this does not prove that the OAuth API token has contacts read permission.
+- Opening deals and linked contact cards in the web UI does not prove that the OAuth API token has contacts read permission.
+- Each user authorization is scoped to the authorizing amoCRM user and current Windows profile; do not copy admin tokens to other users.

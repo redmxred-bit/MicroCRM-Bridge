@@ -1,0 +1,73 @@
+name: Build MicroCRM Bridge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'MicroCRM-Bridge-0.2.1-source.zip'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract source archive
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'MicroCRM-Bridge-0.2.1-source.zip'
+          if (-not (Test-Path -LiteralPath $archive)) {
+            throw "Source archive not found: $archive"
+          }
+
+          $destination = Join-Path $env:RUNNER_TEMP 'microcrm-source'
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force
+
+          $projectRoot = Join-Path $destination 'MicroCRM-Bridge-0.2.1'
+          $projectFile = Join-Path $projectRoot 'src\MicroCRM.Bridge.csproj'
+          if (-not (Test-Path -LiteralPath $projectFile)) {
+            throw "Project file not found after extraction: $projectFile"
+          }
+
+          "PROJECT_ROOT=$projectRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore Windows x64 dependencies
+        shell: pwsh
+        run: dotnet restore "$env:PROJECT_ROOT\src\MicroCRM.Bridge.csproj" -r win-x64
+
+      - name: Publish self-contained Windows x64 application
+        shell: pwsh
+        run: dotnet publish "$env:PROJECT_ROOT\src\MicroCRM.Bridge.csproj" --configuration Release --runtime win-x64 --no-restore --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true --output "$env:PROJECT_ROOT\publish"
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress --yes
+
+      - name: Build installer
+        shell: pwsh
+        working-directory: \${{ env.PROJECT_ROOT }}
+        run: iscc .\installer\MicroCRM-Bridge.iss
+
+      - name: Upload EXE and installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MicroCRM-Bridge-0.2.1-Windows-x64
+          if-no-files-found: error
+          path: |
+            \${{ runner.temp }}\microcrm-source\MicroCRM-Bridge-0.2.1\publish\MicroCRM.Bridge.exe
+            \${{ runner.temp }}\microcrm-source\MicroCRM-Bridge-0.2.1\artifacts\installer\MicroCRM-Bridge-Setup-0.2.1.exe
+          retention-days: 14

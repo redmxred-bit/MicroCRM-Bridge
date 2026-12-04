@@ -539,7 +539,7 @@ internal sealed class AmoApi
         return leads.Values.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).ToList();
     }
 
-    private static bool HasNextPage(JsonElement root) =>
+    internal static bool HasNextPage(JsonElement root) =>
         root.TryGetProperty("_links", out var links) &&
         links.TryGetProperty("next", out var next) &&
         next.ValueKind == JsonValueKind.Object;

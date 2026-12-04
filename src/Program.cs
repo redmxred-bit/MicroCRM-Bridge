@@ -346,11 +346,14 @@ internal sealed class MainForm : Form
             var api = new AmoApi(_settings);
             var diagnostics = await api.DiagnoseAsync();
             _lastDiagnostics = diagnostics.ToRedactedReport(_settings.AccountHost);
+            _connection.Text = diagnostics.AllRequiredChecksPassed ? "amoCRM: подключена, права проверены" : "amoCRM: проверь права или авторизацию";
+            _connection.ForeColor = diagnostics.AllRequiredChecksPassed ? Color.DarkGreen : Color.DarkOrange;
             MessageBox.Show(_lastDiagnostics, "Диагностика amoCRM API", MessageBoxButtons.OK,
                 diagnostics.AllRequiredChecksPassed ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         catch (Exception ex)
         {
+            _connection.Text = "amoCRM: ошибка диагностики"; _connection.ForeColor = Color.DarkRed;
             _lastDiagnostics = "MicroCRM Bridge 0.3.0 diagnostics\nAccount: " + _settings.AccountHost +
                 "\nResult: ERROR\n" + SecretRedactor.Redact(ex.Message);
             MessageBox.Show(_lastDiagnostics, "Диагностика amoCRM API", MessageBoxButtons.OK, MessageBoxIcon.Error);

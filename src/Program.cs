@@ -505,7 +505,7 @@ internal sealed class AmoApi
         // Follow every contacts page; never treat the first 250 results as complete.
         for (var page = 1; ; page++)
         {
-            using var contactsDoc = await GetJsonAsync($"/api/v4/contacts?limit=250&page=${page}&with=leads&query=" + Uri.EscapeDataString(rawPhone));
+            using var contactsDoc = await GetJsonAsync($"/api/v4/contacts?limit=250&page={page}&with=leads&query=" + Uri.EscapeDataString(rawPhone));
             if (contactsDoc.RootElement.TryGetProperty("_embedded", out var embedded) &&
                 embedded.TryGetProperty("contacts", out var contacts) && contacts.ValueKind == JsonValueKind.Array)
             {
@@ -519,7 +519,7 @@ internal sealed class AmoApi
                     foreach (var relatedLead in relatedLeads.EnumerateArray())
                     {
                         if (!relatedLead.TryGetProperty("id", out var leadIdNode) || !leadIdNode.TryGetInt64(out var leadId) || leads.ContainsKey(leadId)) continue;
-                        using var leadDoc = await GetJsonAsync($"/api/v4/leads/${leadId}");
+                        using var leadDoc = await GetJsonAsync($"/api/v4/leads/{leadId}");
                         var lead = leadDoc.RootElement;
                         var name = lead.TryGetProperty("name", out var nameNode) ? nameNode.GetString() ?? "Сделка без названия" : "Сделка без названия";
                         var created = lead.TryGetProperty("created_at", out var createdNode) && createdNode.TryGetInt64(out var createdAt) ? createdAt : 0;

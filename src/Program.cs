@@ -226,7 +226,7 @@ internal sealed class MainForm : Form
         panel.Controls.Add(_startup); panel.Controls.Add(_tray);
 
         var oauthNote = new Label { AutoSize = true, MaximumSize = new Size(500, 0), ForeColor = Color.DimGray,
-            Text = "Создай интеграцию в amoCRM, укажи этот HTTPS Redirect URI и права чтения контактов/сделок. После включения скопируй Authorization code из окна интеграции (код действует 20 минут)." };
+            Text = "Интеграцию создаёт и включает администратор amoCRM. Затем авторизуй её под своей CRM-учётной записью и вставь Authorization Code. Redirect URI должен совпадать посимвольно; код краткоживущий. Не используй OAuth-токен администратора для других пользователей." };
         panel.Controls.Add(oauthNote);
         _connection.Text = HasTokens() ? "amoCRM: токены сохранены" : "amoCRM: не подключена";
         _connection.ForeColor = HasTokens() ? Color.DarkGreen : Color.DarkRed;

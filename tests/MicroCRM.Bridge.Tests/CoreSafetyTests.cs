@@ -1,4 +1,5 @@
 using MicroCRM.Bridge;
+using System.Text.Json;
 using Xunit;
 
 namespace MicroCRM.Bridge.Tests;
@@ -43,6 +44,16 @@ public sealed class CoreSafetyTests
     public void Normalize_rejects_unsafe_account_hosts(string input)
     {
         Assert.Null(AmoHost.Normalize(input));
+    }
+
+    [Fact]
+    public void HasNextPage_detects_next_link_without_assuming_first_page_is_complete()
+    {
+        using var withNext = JsonDocument.Parse("""{"_links":{"next":{"href":"https://example.test/api?page=2"}}}""");
+        using var lastPage = JsonDocument.Parse("""{"_links":{"self":{"href":"https://example.test/api?page=2"}}}""");
+
+        Assert.True(AmoApi.HasNextPage(withNext.RootElement));
+        Assert.False(AmoApi.HasNextPage(lastPage.RootElement));
     }
 
     [Fact]

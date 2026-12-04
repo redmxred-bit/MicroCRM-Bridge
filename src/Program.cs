@@ -156,7 +156,7 @@ internal static class AppLog
             lock (Gate)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsStore.LogPath)!);
-                File.AppendAllText(SettingsStore.LogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}", Encoding.UTF8);
+                File.AppendAllText(SettingsStore.LogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {SecretRedactor.Redact(message)}{Environment.NewLine}", Encoding.UTF8);
             }
         }
         catch { }
@@ -180,6 +180,7 @@ internal sealed class MainForm : Form
     private readonly Label _connection = new() { AutoSize = true, ForeColor = Color.DarkRed, Text = "amoCRM: не подключена" };
     private readonly NotifyIcon _notify;
     private bool _allowClose;
+    private string _lastDiagnostics = "";
 
     public MainForm(AppSettings settings)
     {
@@ -236,7 +237,7 @@ internal sealed class MainForm : Form
         save.Click += (_, _) => SaveSettings(true);
         var connect = new Button { Text = "Подключить amoCRM", AutoSize = true };
         connect.Click += async (_, _) => { if (SaveSettings(false)) await ConnectAmoAsync(_authCode.Text.Trim()); };
-        var test = new Button { Text = "Проверить подключение", AutoSize = true };
+        var test = new Button { Text = "Диагностика прав API", AutoSize = true };
         test.Click += async (_, _) => { if (SaveSettings(false)) await TestConnectionAsync(); };
         var hook = new Button { Text = "Подключить MicroSIP", AutoSize = true };
         hook.Click += (_, _) => { if (SaveSettings(false)) InstallHook(); };
@@ -246,8 +247,10 @@ internal sealed class MainForm : Form
         var log = new Button { Text = "Открыть журнал", AutoSize = true };
         log.Click += (_, _) => { try { Process.Start(new ProcessStartInfo(SettingsStore.LogPath) { UseShellExecute = true }); } catch { MessageBox.Show("Журнал пока пуст."); } };
         var redirect = new Button { Text = "Копировать Redirect URI", AutoSize = true };
+        var copyDiagnostics = new Button { Text = "Копировать диагностику", AutoSize = true };
+        copyDiagnostics.Click += (_, _) => { if (string.IsNullOrWhiteSpace(_lastDiagnostics)) { MessageBox.Show("Сначала выполни диагностику прав API."); return; } Clipboard.SetText(_lastDiagnostics); MessageBox.Show("Отчёт диагностики скопирован. В нём нет OAuth-токенов и Client Secret."); };
         redirect.Click += (_, _) => { Clipboard.SetText(_redirectUri.Text.Trim()); MessageBox.Show("Redirect URI скопирован."); };
-        extras.Controls.Add(log); extras.Controls.Add(redirect); panel.Controls.Add(extras);
+        extras.Controls.Add(log); extras.Controls.Add(redirect); extras.Controls.Add(copyDiagnostics); panel.Controls.Add(extras);
 
         _notify = new NotifyIcon { Text = "MicroCRM Bridge", Icon = SystemIcons.Application, Visible = true };
         var menu = new ContextMenuStrip();
@@ -282,7 +285,7 @@ internal sealed class MainForm : Form
     private bool SaveSettings(bool showMessage)
     {
         var redirectText = _redirectUri.Text.Trim();
-        if (!Uri.TryCreate(redirectText, UriKind.Absolute, out var redirect) || redirect.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(redirectText, UriKind.Absolute, out var redirect) || redirect.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(redirect.UserInfo) || !string.IsNullOrEmpty(redirect.Fragment))
         { MessageBox.Show("Redirect URI должен быть полным HTTPS-адресом, например https://example.com/."); return false; }
         var host = AmoHost.Normalize(_host.Text);
         if (!string.IsNullOrWhiteSpace(_host.Text) && host is null)
@@ -341,10 +344,17 @@ internal sealed class MainForm : Form
         try
         {
             var api = new AmoApi(_settings);
-            var account = await api.GetAccountAsync();
-            MessageBox.Show("Подключение работает. Аккаунт: " + account, "MicroCRM Bridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            var diagnostics = await api.DiagnoseAsync();
+            _lastDiagnostics = diagnostics.ToRedactedReport(_settings.AccountHost);
+            MessageBox.Show(_lastDiagnostics, "Диагностика amoCRM API", MessageBoxButtons.OK,
+                diagnostics.AllRequiredChecksPassed ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
-        catch (Exception ex) { MessageBox.Show("Проверка не прошла:\n" + ex.Message); }
+        catch (Exception ex)
+        {
+            _lastDiagnostics = "MicroCRM Bridge 0.3.0 diagnostics\nAccount: " + _settings.AccountHost +
+                "\nResult: ERROR\n" + SecretRedactor.Redact(ex.Message);
+            MessageBox.Show(_lastDiagnostics, "Диагностика amoCRM API", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
     private void InstallHook()
     {
@@ -366,7 +376,7 @@ internal static class AmoHost
     {
         var s = value.Trim();
         if (!s.Contains("://", StringComparison.Ordinal)) s = "https://" + s;
-        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return null;
+        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) || uri.AbsolutePath != "/" || !uri.IsDefaultPort) return null;
         var host = uri.Host.ToLowerInvariant();
         if (!(host.EndsWith(".amocrm.ru") || host.EndsWith(".amocrm.com") || host.EndsWith(".kommo.com"))) return null;
         if (host.StartsWith("www.") || host.Count(c => c == '.') < 2) return null;
@@ -376,6 +386,31 @@ internal static class AmoHost
 }
 
 internal sealed record OAuthTokens(string AccessToken, string RefreshToken, int ExpiresIn);
+
+internal sealed record DiagnosticCheck(string Name, bool Success, string Status, string Detail);
+
+internal sealed record ConnectionDiagnostics(string AccountName, DiagnosticCheck Account, DiagnosticCheck Contacts, DiagnosticCheck Leads, DiagnosticCheck LeadLinks)
+{
+    public bool AllRequiredChecksPassed => Account.Success && Contacts.Success && Leads.Success && LeadLinks.Success;
+    public string ToRedactedReport(string accountHost) => string.Join(Environment.NewLine, new[]
+    {
+        "MicroCRM Bridge 0.3.0 — диагностика amoCRM API",
+        "Аккаунт: " + accountHost,
+        "Профиль: " + AccountName,
+        "",
+        Format(Account), Format(Contacts), Format(Leads), Format(LeadLinks),
+        "",
+        "Отчёт не содержит Client Secret, access token, refresh token или Authorization code."
+    });
+    private static string Format(DiagnosticCheck check) => $"{check.Name}: {(check.Success ? "OK" : check.Status)} — {SecretRedactor.Redact(check.Detail)}";
+}
+
+internal static class SecretRedactor
+{
+    private static readonly Regex Bearer = new(@"(?i)Bearer\\s+\\S+", RegexOptions.Compiled);
+    private static readonly Regex SecretFields = new(@"(?i)(access_token|refresh_token|client_secret|authorization_code)\\s*[:=]\\s*[^\\s,;&]+", RegexOptions.Compiled);
+    public static string Redact(string value) => SecretFields.Replace(Bearer.Replace(value, "Bearer [REDACTED]"), "$1=[REDACTED]");
+}
 
 internal static class OAuthFlow
 {
@@ -405,6 +440,15 @@ internal sealed record LeadRecord(long Id, string Name, long CreatedAt, long Con
     public string CreatedText => DateTimeOffset.FromUnixTimeSeconds(CreatedAt).ToLocalTime().ToString("dd.MM.yyyy HH:mm");
 }
 
+internal sealed class AmoApiException : Exception
+{
+    public int StatusCode { get; }
+    public string Endpoint { get; }
+    public AmoApiException(int statusCode, string endpoint, string detail)
+        : base($"amoCRM API {statusCode} ({endpoint}): {SecretRedactor.Redact(detail)}")
+    { StatusCode = statusCode; Endpoint = endpoint; }
+}
+
 internal sealed class AmoApi
 {
     private readonly AppSettings _settings;
@@ -419,6 +463,42 @@ internal sealed class AmoApi
         using var doc = await GetJsonAsync("/api/v4/account");
         var name = doc.RootElement.TryGetProperty("name", out var n) ? n.GetString() : null;
         return string.IsNullOrWhiteSpace(name) ? "соединение подтверждено" : name;
+    }
+
+    public async Task<ConnectionDiagnostics> DiagnoseAsync()
+    {
+        var accountName = "не определён";
+        var account = await CheckAsync("Аккаунт /api/v4/account", async () => accountName = await GetAccountAsync());
+        var contacts = await CheckAsync("Чтение контактов /api/v4/contacts", async () =>
+        {
+            using var doc = await GetJsonAsync("/api/v4/contacts?limit=1&page=1");
+        });
+        var leads = await CheckAsync("Чтение сделок /api/v4/leads", async () =>
+        {
+            using var doc = await GetJsonAsync("/api/v4/leads?limit=1&page=1");
+        });
+        var leadLinks = await CheckAsync("Чтение связей сделок /api/v4/leads/{id}/links", async () =>
+        {
+            using var doc = await GetJsonAsync("/api/v4/leads?limit=1&page=1");
+            if (doc.RootElement.TryGetProperty("_embedded", out var embedded) &&
+                embedded.TryGetProperty("leads", out var items) && items.ValueKind == JsonValueKind.Array &&
+                items.GetArrayLength() > 0 && items[0].TryGetProperty("id", out var idNode) && idNode.TryGetInt64(out var leadId))
+            {
+                using var links = await GetJsonAsync($"/api/v4/leads/{leadId}/links?limit=1&page=1");
+            }
+        });
+        return new ConnectionDiagnostics(accountName, account, contacts, leads, leadLinks);
+    }
+
+    private static async Task<DiagnosticCheck> CheckAsync(string name, Func<Task> action)
+    {
+        try { await action(); return new DiagnosticCheck(name, true, "OK", "доступ подтверждён"); }
+        catch (AmoApiException ex) when (ex.StatusCode == 403)
+        { return new DiagnosticCheck(name, false, "НЕТ ПРАВ (403)", "amoCRM запретила чтение этого ресурса"); }
+        catch (AmoApiException ex) when (ex.StatusCode == 401)
+        { return new DiagnosticCheck(name, false, "АВТОРИЗАЦИЯ (401)", "токен не принят; переподключи интеграцию"); }
+        catch (Exception ex)
+        { return new DiagnosticCheck(name, false, "ОШИБКА", SecretRedactor.Redact(ex.Message)); }
     }
 
     public async Task<List<LeadRecord>> FindLeadsByPhoneAsync(string rawPhone)
@@ -516,7 +596,7 @@ internal sealed class AmoApi
             retry.Headers.Accept.ParseAdd("application/hal+json");
             response = await Http.SendAsync(retry); body = await response.Content.ReadAsStringAsync();
         }
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"amoCRM API {(int)response.StatusCode}: {SafeError(body)}");
+        if (!response.IsSuccessStatusCode) throw new AmoApiException((int)response.StatusCode, path, SafeError(body));
         return JsonDocument.Parse(body);
     }
 
@@ -591,7 +671,7 @@ internal sealed class AmoApi
             if (doc.RootElement.TryGetProperty("title", out var title)) return title.GetString() ?? "ошибка API";
         }
         catch { }
-        return body.Length > 350 ? body[..350] : body;
+        return "amoCRM вернула некорректный ответ об ошибке.";
     }
 }
 

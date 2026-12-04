@@ -1,0 +1,31 @@
+name: Build MicroCRM Bridge
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ 'v*' ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore Windows x64 dependencies
+        run: dotnet restore .\src\MicroCRM.Bridge.csproj -r win-x64
+      - name: Publish self-contained EXE
+        run: dotnet publish .\src\MicroCRM.Bridge.csproj -c Release -r win-x64 --no-restore --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o .\publish
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build installer
+        run: iscc .\installer\MicroCRM-Bridge.iss
+      - name: Upload EXE and installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MicroCRM-Bridge-0.2.1-Windows-x64
+          path: |
+            .\publish\*
+            .\artifacts\installer\*.exe

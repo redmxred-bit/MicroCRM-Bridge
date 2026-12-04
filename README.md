@@ -61,7 +61,7 @@ The log masks all but the last four digits of the phone number.
 
 ## Build with GitHub Actions
 
-The **Build MicroCRM Bridge** workflow runs for pushes to `main` and `feature/**` branches, for `v*` tags, and can be started manually from the Actions tab. It publishes a self-contained Windows x64 executable, builds the Inno Setup installer, and uploads both as a workflow artifact.
+The repository has been created and its initial project overview is committed. The source package and Windows build workflow have not yet been committed, so no EXE or installer artifact is available from GitHub Actions yet.
 
 ## Validation status and limitations
 

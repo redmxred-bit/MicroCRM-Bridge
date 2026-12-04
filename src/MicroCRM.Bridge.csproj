@@ -12,6 +12,7 @@
     <FileVersion>0.3.0.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="legacy-0.2.1/**/*.cs" />
     <InternalsVisibleTo Include="MicroCRM.Bridge.Tests" />
   </ItemGroup>
 </Project>

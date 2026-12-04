@@ -1,0 +1,44 @@
+name: Build MicroCRM Bridge
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "feature/**"]
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble source archive
+        shell: pwsh
+        run: |
+          $parts = @(
+            "source/archive.part1.b64",
+            "source/archive.part2.b64",
+            "source/archive.part3.b64",
+            "source/archive.part4.b64"
+          )
+          $encoded = ($parts | ForEach-Object { (Get-Content $_ -Raw).Trim() }) -join ""
+          [IO.File]::WriteAllBytes("$PWD/source.zip", [Convert]::FromBase64String($encoded))
+          Expand-Archive -LiteralPath "$PWD/source.zip" -DestinationPath "$PWD/source"
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore Windows x64 dependencies
+        run: dotnet restore .\source\MicroCRM-Bridge-0.2.1\src\MicroCRM.Bridge.csproj -r win-x64
+      - name: Publish self-contained EXE
+        run: dotnet publish .\source\MicroCRM-Bridge-0.2.1\src\MicroCRM.Bridge.csproj -c Release -r win-x64 --no-restore --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o .\source\MicroCRM-Bridge-0.2.1\publish
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build installer
+        run: iscc .\source\MicroCRM-Bridge-0.2.1\installer\MicroCRM-Bridge.iss
+      - name: Upload EXE and installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MicroCRM-Bridge-0.2.1-Windows-x64
+          path: |
+            .\source\MicroCRM-Bridge-0.2.1\publish\*
+            .\source\MicroCRM-Bridge-0.2.1\artifacts\installer\*.exe

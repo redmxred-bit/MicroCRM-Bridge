@@ -477,15 +477,9 @@ internal sealed class AmoApi
         {
             using var doc = await GetJsonAsync("/api/v4/leads?limit=1&page=1");
         });
-        var leadLinks = await CheckAsync("Чтение связей сделок /api/v4/leads/{id}/links", async () =>
+        var leadLinks = await CheckAsync("Получение связанных сделок контакта (with=leads)", async () =>
         {
-            using var doc = await GetJsonAsync("/api/v4/leads?limit=1&page=1");
-            if (doc.RootElement.TryGetProperty("_embedded", out var embedded) &&
-                embedded.TryGetProperty("leads", out var items) && items.ValueKind == JsonValueKind.Array &&
-                items.GetArrayLength() > 0 && items[0].TryGetProperty("id", out var idNode) && idNode.TryGetInt64(out var leadId))
-            {
-                using var links = await GetJsonAsync($"/api/v4/leads/{leadId}/links?limit=1&page=1");
-            }
+            using var doc = await GetJsonAsync("/api/v4/contacts?limit=1&page=1&with=leads");
         });
         return new ConnectionDiagnostics(accountName, account, contacts, leads, leadLinks);
     }
@@ -506,51 +500,34 @@ internal sealed class AmoApi
         var phone = PhoneTools.Normalize(rawPhone);
         if (phone.Length < 5) return new();
         var leads = new Dictionary<long, LeadRecord>();
-        var matchingContactIds = new HashSet<long>();
 
-        // The API returns at most 250 contacts per page. Follow _links.next
-        // rather than treating the first page as a complete search result.
+        // amoCRM exposes linked leads directly through contacts?with=leads.
+        // Follow every contacts page; never treat the first 250 results as complete.
         for (var page = 1; ; page++)
         {
-            using var contactsDoc = await GetJsonAsync($"/api/v4/contacts?limit=250&page={page}&query=" + Uri.EscapeDataString(rawPhone));
+            using var contactsDoc = await GetJsonAsync($"/api/v4/contacts?limit=250&page=\${page}&with=leads&query=" + Uri.EscapeDataString(rawPhone));
             if (contactsDoc.RootElement.TryGetProperty("_embedded", out var embedded) &&
                 embedded.TryGetProperty("contacts", out var contacts) && contacts.ValueKind == JsonValueKind.Array)
             {
                 foreach (var contact in contacts.EnumerateArray())
                 {
                     if (!contact.TryGetProperty("id", out var idNode) || !idNode.TryGetInt64(out var contactId)) continue;
-                    if (HasMatchingPhone(contact, phone)) matchingContactIds.Add(contactId);
-                }
-            }
-            if (!HasNextPage(contactsDoc.RootElement)) break;
-        }
+                    if (!HasMatchingPhone(contact, phone)) continue;
+                    if (!contact.TryGetProperty("_embedded", out var related) ||
+                        !related.TryGetProperty("leads", out var relatedLeads) || relatedLeads.ValueKind != JsonValueKind.Array) continue;
 
-        foreach (var contactId in matchingContactIds.OrderBy(id => id))
-        {
-            for (var page = 1; ; page++)
-            {
-                var linksPath = $"/api/v4/leads/links?filter%5Bto_entity_id%5D={contactId}&filter%5Bto_entity_type%5D=contacts&limit=250&page={page}";
-                using var linksDoc = await GetJsonAsync(linksPath);
-                if (linksDoc.RootElement.TryGetProperty("_embedded", out var linkEmbedded) &&
-                    linkEmbedded.TryGetProperty("links", out var links) && links.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var link in links.EnumerateArray())
+                    foreach (var relatedLead in relatedLeads.EnumerateArray())
                     {
-                        var toType = link.TryGetProperty("to_entity_type", out var t) ? t.GetString() : null;
-                        var entityType = link.TryGetProperty("entity_type", out var et) ? et.GetString() : null;
-                        if (!string.Equals(toType, "contacts", StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(entityType, "leads", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (!link.TryGetProperty("entity_id", out var leadIdNode) || !leadIdNode.TryGetInt64(out var leadId)) continue;
-                        if (leads.ContainsKey(leadId)) continue;
-                        using var leadDoc = await GetJsonAsync($"/api/v4/leads/{leadId}");
+                        if (!relatedLead.TryGetProperty("id", out var leadIdNode) || !leadIdNode.TryGetInt64(out var leadId) || leads.ContainsKey(leadId)) continue;
+                        using var leadDoc = await GetJsonAsync($"/api/v4/leads/\${leadId}");
                         var lead = leadDoc.RootElement;
                         var name = lead.TryGetProperty("name", out var nameNode) ? nameNode.GetString() ?? "Сделка без названия" : "Сделка без названия";
                         var created = lead.TryGetProperty("created_at", out var createdNode) && createdNode.TryGetInt64(out var createdAt) ? createdAt : 0;
                         leads[leadId] = new LeadRecord(leadId, name, created, contactId);
                     }
                 }
-                if (!HasNextPage(linksDoc.RootElement)) break;
             }
+            if (!HasNextPage(contactsDoc.RootElement)) break;
         }
         return leads.Values.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).ToList();
     }

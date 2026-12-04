@@ -1,74 +1,53 @@
-# MicroCRM Bridge 0.2.1
+# MicroCRM Bridge 0.3.0
 
-Windows desktop bridge between MicroSIP and amoCRM. The app listens for the MicroSIP `cmdCallAnswer` hook, receives the caller ID as a command-line argument, searches the matching amoCRM contact and its linked leads, then opens the selected lead(s) in the chosen browser.
+Windows desktop bridge between MicroSIP and amoCRM/Kommo. The application receives MicroSIP `cmdCallAnswer`, searches contacts by caller phone, resolves their linked leads, and opens the matching deal(s) in the selected browser.
 
-## 0.2.1 changes
+## 0.3.0 changes
 
-- Fixed the single-instance startup path: a second settings-window launch now exits instead of recursively starting another process.
-- Added a named Windows mutex around OAuth refresh-token rotation so independent MicroSIP call-answer processes cannot refresh the same one-time token concurrently.
-- Reloaded persisted OAuth credentials after acquiring the cross-process lock; a request receiving 401 for an old access token reuses a token already refreshed by another process.
-- Made settings writes use unique temporary files and preserve a newer token pair when an older settings-window snapshot is saved.
-- Updated assembly, installer, and GitHub Actions artifact versions to 0.2.1.
+- Added separate API diagnostics for account, contacts, leads, and contact-to-lead expansion.
+- Added a redacted diagnostic report for administrator/support handoff.
+- Changed linked-lead resolution to the documented contacts `with=leads` expansion.
+- Added pagination for contact search; results are not silently limited to the first 250 records.
+- Added deterministic ordering for deals with identical creation timestamps.
+- Tightened amoCRM account host and HTTPS Redirect URI validation.
+- Redacted bearer credentials and OAuth secret fields from application logs and diagnostic errors.
+- Updated application and installer version to 0.3.0.
 
-## Included features
+## Existing functionality retained
 
-- Windows Forms settings app for Windows 11 / .NET 8.
-- User-editable amoCRM account host (`company.amocrm.ru`, `company.amocrm.com`, or `company.kommo.com`).
-- OAuth authorization-code exchange and automatic refresh-token renewal.
-- OAuth client secret and access/refresh tokens protected with Windows DPAPI for the current Windows user.
-- Search contacts by phone, verify the phone field, load linked leads, sort newest first.
-- Two modes: show a multi-select list (open selected or all) or open the newest lead automatically.
-- Browser selection: system default, Yandex, Chrome, Edge, Firefox, or custom executable path.
-- MicroSIP `cmdCallAnswer` integration with a backup of the INI file.
-- Optional Windows startup, tray mode, and local event log.
+- MicroSIP `cmdCallAnswer` integration and INI backup.
+- Windows Forms settings, system tray and optional Windows startup.
+- Browser selection: system default, Yandex, Chrome, Edge, Firefox or custom executable.
+- List or newest-deal opening mode.
+- DPAPI-protected Client Secret and OAuth tokens.
+- Cross-process OAuth refresh-token mutex and synchronized settings persistence.
 
 ## Build
 
-Requirements: Windows 10/11 x64 and .NET 8 SDK.
+Requirements: Windows 10/11 x64, .NET 8 SDK and Inno Setup 6.
 
 ```powershell
-cd src
-dotnet restore
-dotnet publish .\MicroCRM.Bridge.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o ..\publish
+dotnet restore .\src\MicroCRM.Bridge.csproj -r win-x64
+dotnet publish .\src\MicroCRM.Bridge.csproj -c Release -r win-x64 --no-restore --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o .\publish
+iscc .\installer\MicroCRM-Bridge.iss
 ```
 
-The published executable is `publish\MicroCRM.Bridge.exe`.
+GitHub Actions runs the same Windows x64 publish and installer pipeline for the 0.3.0 release branch and on version tags.
 
-## amoCRM setup
+## Setup
 
-1. Sign in to the target amoCRM account as an administrator and create an integration in the account's amoMarket/integrations area.
-2. In the integration settings, set Redirect URI to an HTTPS URL (for example `https://example.com/`). The exact URL must also be entered in MicroCRM Bridge; the values must match character-for-character.
-3. Grant read access to contacts and leads (and account read access if offered).
-4. Copy the integration's Client ID and Client Secret into MicroCRM Bridge.
-5. Enable/install the integration and copy the Authorization code shown by amoCRM. Paste it into the Authorization code field and click **Подключить amoCRM**. The code is short-lived (about 20 minutes), so exchange it promptly.
-6. Click **Проверить подключение**.
+See [Administrator setup guide](docs/ADMIN-SETUP-0.3.0.md).
 
-The Client ID/Secret belong to the integration created in that account. Do not send credentials or tokens to anyone. Tokens are encrypted with Windows DPAPI and can only be decrypted by the same Windows user profile on that PC.
-
-## MicroSIP setup
-
-1. In MicroCRM Bridge, select the exact `microsip.ini` used by the running MicroSIP instance. Portable and installed copies can use different INI files.
-2. Click **Подключить MicroSIP**.
-3. The app writes `cmdCallAnswer` under `[Settings]` using the Windows Unicode INI API and creates `microsip.ini.microcrm.bak` before the first change.
-4. Restart MicroSIP.
+Important: amoCRM administrator authorization and Windows administrator privileges are different. DPAPI protects credentials for the current Windows user profile. The profile that authorizes the integration must be the profile that runs MicroSIP and MicroCRM Bridge. Credentials are not portable between Windows profiles.
 
 ## Runtime files
 
-- Settings and encrypted tokens: `%LOCALAPPDATA%\MicroCRM Bridge\settings.json`
+- Settings and encrypted credentials: `%LOCALAPPDATA%\MicroCRM Bridge\settings.json`
 - Log: `%LOCALAPPDATA%\MicroCRM Bridge\bridge.log`
+- MicroSIP backup: `microsip.ini.microcrm.bak`
 
-The log masks all but the last four digits of the phone number.
+Do not share `settings.json`, OAuth tokens, Client Secret or Authorization Code.
 
-## Build with GitHub Actions
+## Validation status
 
-The repository has been created and its initial project overview is committed. The source package and Windows build workflow have not yet been committed, so no EXE or installer artifact is available from GitHub Actions yet.
-
-## Validation status and limitations
-
-- The source revision has not been compiled in this environment because the .NET SDK is unavailable here. GitHub Actions must complete successfully before distributing an installer.
-- It has not been tested against a live amoCRM account or a real MicroSIP installation. Test with a non-production CRM account first.
-- The current contact search uses `/api/v4/contacts?query=...` and does not yet paginate beyond the first 250 returned contacts.
-
-## Restore MicroSIP configuration
-
-Close MicroSIP, then replace the current INI with `microsip.ini.microcrm.bak`, or remove only the `cmdCallAnswer` key from the `[Settings]` section.
+The source has been prepared for Windows CI. A successful CI build verifies compilation and installer packaging only. Live amoCRM OAuth, contact permissions, linked-lead resolution, and a real MicroSIP call must be verified against a test account and installation before release. Direct lead-phone fallback remains disabled until its API field visibility and permissions are confirmed.

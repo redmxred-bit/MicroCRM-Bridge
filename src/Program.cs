@@ -407,8 +407,8 @@ internal sealed record ConnectionDiagnostics(string AccountName, DiagnosticCheck
 
 internal static class SecretRedactor
 {
-    private static readonly Regex Bearer = new(@"(?i)Bearer\\s+\\S+", RegexOptions.Compiled);
-    private static readonly Regex SecretFields = new(@"(?i)(access_token|refresh_token|client_secret|authorization_code)\\s*[:=]\\s*[^\\s,;&]+", RegexOptions.Compiled);
+    private static readonly Regex Bearer = new(@"(?i)Bearer\s+\\S+", RegexOptions.Compiled);
+    private static readonly Regex SecretFields = new(@"(?i)(access_token|refresh_token|client_secret|authorization_code)\s*[:=]\s*[^\s,;&]+", RegexOptions.Compiled);
     public static string Redact(string value) => SecretFields.Replace(Bearer.Replace(value, "Bearer [REDACTED]"), "$1=[REDACTED]");
 }
 
@@ -468,7 +468,7 @@ internal sealed class AmoApi
     public async Task<ConnectionDiagnostics> DiagnoseAsync()
     {
         var accountName = "не определён";
-        var account = await CheckAsync("Аккаунт /api/v4/account", async () => accountName = await GetAccountAsync());
+        var account = await CheckAsync("Аккаунт /api/v4/account", async () => { accountName = await GetAccountAsync(); });
         var contacts = await CheckAsync("Чтение контактов /api/v4/contacts", async () =>
         {
             using var doc = await GetJsonAsync("/api/v4/contacts?limit=1&page=1");
@@ -573,7 +573,7 @@ internal sealed class AmoApi
             retry.Headers.Accept.ParseAdd("application/hal+json");
             response = await Http.SendAsync(retry); body = await response.Content.ReadAsStringAsync();
         }
-        if (!response.IsSuccessStatusCode) throw new AmoApiException((int)response.StatusCode, path, SafeError(body));
+        if (!response.IsSuccessStatusCode) throw new AmoApiException((int)response.StatusCode, path.Split('?')[0], SafeError(body));
         return JsonDocument.Parse(body);
     }
 
@@ -644,8 +644,8 @@ internal sealed class AmoApi
         try
         {
             using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.TryGetProperty("detail", out var detail)) return detail.GetString() ?? "неизвестная ошибка";
-            if (doc.RootElement.TryGetProperty("title", out var title)) return title.GetString() ?? "ошибка API";
+            if (doc.RootElement.TryGetProperty("detail", out var detail)) return SecretRedactor.Redact(detail.GetString() ?? "неизвестная ошибка");
+            if (doc.RootElement.TryGetProperty("title", out var title)) return SecretRedactor.Redact(title.GetString() ?? "ошибка API");
         }
         catch { }
         return "amoCRM вернула некорректный ответ об ошибке.";

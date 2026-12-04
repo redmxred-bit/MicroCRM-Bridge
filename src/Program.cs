@@ -666,7 +666,7 @@ internal sealed class AmoApi
 
 internal static class PhoneTools
 {
-    public static string Normalize(string value) => new(value.Where(char.IsDigit).ToArray());
+    public static string Normalize(string value) => new(value.Where(c => c >= '0' && c <= '9').ToArray());
     public static bool Equivalent(string a, string b)
     {
         if (a == b) return true;

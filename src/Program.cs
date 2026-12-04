@@ -440,6 +440,11 @@ internal sealed record LeadRecord(long Id, string Name, long CreatedAt, long Con
     public string CreatedText => DateTimeOffset.FromUnixTimeSeconds(CreatedAt).ToLocalTime().ToString("dd.MM.yyyy HH:mm");
 }
 
+internal sealed class OAuthAuthenticationException : Exception
+{
+    public OAuthAuthenticationException(string message) : base(SecretRedactor.Redact(message)) { }
+}
+
 internal sealed class AmoApiException : Exception
 {
     public int StatusCode { get; }
@@ -487,6 +492,8 @@ internal sealed class AmoApi
     private static async Task<DiagnosticCheck> CheckAsync(string name, Func<Task> action)
     {
         try { await action(); return new DiagnosticCheck(name, true, "OK", "доступ подтверждён"); }
+        catch (OAuthAuthenticationException)
+        { return new DiagnosticCheck(name, false, "АВТОРИЗАЦИЯ ИСТЕКЛА", "refresh token недействителен или отозван; подключи интеграцию заново"); }
         catch (AmoApiException ex) when (ex.StatusCode == 403)
         { return new DiagnosticCheck(name, false, "НЕТ ПРАВ (403)", "amoCRM запретила чтение этого ресурса"); }
         catch (AmoApiException ex) when (ex.StatusCode == 401)
@@ -619,12 +626,17 @@ internal sealed class AmoApi
                 if (force && tokenIsValid && !string.IsNullOrWhiteSpace(rejectedAccessToken) &&
                     !string.Equals(_settings.AccessToken, rejectedAccessToken, StringComparison.Ordinal)) return;
                 if (!force && tokenIsValid) return;
-                if (string.IsNullOrWhiteSpace(_settings.RefreshToken)) throw new InvalidOperationException("Нет Refresh Token. Подключи amoCRM заново.");
+                if (string.IsNullOrWhiteSpace(_settings.RefreshToken)) throw new OAuthAuthenticationException("Нет Refresh Token. Подключи amoCRM заново.");
 
                 var body = new { client_id = _settings.ClientId, client_secret = _settings.ClientSecret, grant_type = "refresh_token", refresh_token = _settings.RefreshToken, redirect_uri = _settings.RedirectUri };
                 using var response = Http.PostAsJsonAsync(AmoHost.BaseUrl(_settings) + "/oauth2/access_token", body).GetAwaiter().GetResult();
                 var json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Не удалось обновить токен amoCRM: " + SafeError(json));
+                if (!response.IsSuccessStatusCode)
+                {
+                    if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                        throw new OAuthAuthenticationException("Refresh token недействителен или отозван. Подключи amoCRM заново.");
+                    throw new InvalidOperationException("Не удалось обновить токен amoCRM: " + SafeError(json));
+                }
                 using var doc = JsonDocument.Parse(json);
                 var root = doc.RootElement;
                 _settings.AccessToken = root.GetProperty("access_token").GetString()!;

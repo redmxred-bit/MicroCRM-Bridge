@@ -588,6 +588,58 @@ internal sealed class MainForm : Form
 
             using var document = JsonDocument.Parse(File.ReadAllText(dialog.FileName));
             var root = document.RootElement;
+
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("Format", out var format) &&
+                format.GetString() == "MicroCRM-Encrypted-Profile")
+            {
+                var password = PasswordPromptForm.ShowPrompt(this, "Импорт профиля", "Введи пароль, который администратор передал отдельно от файла.");
+                if (string.IsNullOrEmpty(password)) return;
+                var encrypted = JsonSerializer.Deserialize<EncryptedOrganizationProfile>(root.GetRawText())
+                    ?? throw new InvalidOperationException("Файл профиля повреждён.");
+                var localProfile = OrganizationProfileCrypto.Decrypt(encrypted, password);
+                if (localProfile.SchemaVersion != 1 || localProfile.Product != "MicroCRM Bridge" ||
+                    string.IsNullOrWhiteSpace(localProfile.OrganizationName) ||
+                    string.IsNullOrWhiteSpace(localProfile.ClientId) ||
+                    string.IsNullOrWhiteSpace(localProfile.ClientSecret) ||
+                    !Uri.TryCreate(localProfile.RedirectUri, UriKind.Absolute, out var localRedirect) ||
+                    localRedirect.Scheme != Uri.UriSchemeHttps)
+                    throw new InvalidOperationException("Профиль не содержит корректные параметры OAuth.");
+                var confirmLocal = MessageBox.Show(
+                    $"Импортировать зашифрованный профиль?\\n\\nОрганизация: {localProfile.OrganizationName}\\nRedirect URI: {localRedirect.GetLeftPart(UriPartial.Authority)}\\n\\nClient Secret будет сохранён через DPAPI для текущего пользователя Windows. Токены amoCRM не импортируются.",
+                    "Подтверждение импорта", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                if (confirmLocal != DialogResult.OK) return;
+
+                _settings.OrganizationName = localProfile.OrganizationName.Trim();
+                _settings.BrokerUrl = "";
+                _settings.ManagerToken = "";
+                _settings.ManagerId = "";
+                _settings.ClientId = localProfile.ClientId.Trim();
+                _settings.ClientSecret = localProfile.ClientSecret;
+                _settings.RedirectUri = localProfile.RedirectUri.Trim();
+                _settings.MatchMode = localProfile.DefaultMatchMode == "Newest" ? "Newest" : "List";
+                _settings.AccessToken = "";
+                _settings.RefreshToken = "";
+                _settings.TokenExpiresAt = 0;
+                _organization.Text = _settings.OrganizationName;
+                _brokerUrl.Clear();
+                _clientId.Text = _settings.ClientId;
+                _clientSecret.Text = _settings.ClientSecret;
+                _redirectUri.Text = _settings.RedirectUri;
+                _mode.SelectedIndex = _settings.MatchMode == "Newest" ? 1 : 0;
+                SettingsStore.Save(_settings);
+                _adminMode.Checked = false;
+                ApplyBrokerMode();
+                ApplyRoleMode();
+                _managerStatus.Text = "Локальный OAuth: готов к авторизации";
+                _managerStatus.ForeColor = Color.DarkGreen;
+                _connection.Text = "amoCRM: требуется личная авторизация";
+                _connection.ForeColor = Color.DarkOrange;
+                if (_profileHint is not null) _profileHint.Text = "Локальный профиль организации импортирован. Подключи свою учётную запись amoCRM.";
+                if (_importProfileButton is not null) _importProfileButton.Text = "Импортировать другой профиль…";
+                MessageBox.Show("Профиль импортирован. Теперь укажи домен своей amoCRM, получи Authorization code по Redirect URI и подключи личную учётную запись. Токены будут храниться только на этом компьютере.", "MicroCRM Bridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             if (root.ValueKind != JsonValueKind.Object)
                 throw new InvalidOperationException("Файл профиля должен содержать JSON-объект.");
             if (ContainsForbiddenProfileProperty(root))
@@ -674,13 +726,47 @@ internal sealed class MainForm : Form
 
     private void ExportOrganizationProfile()
     {
-        if (string.IsNullOrWhiteSpace(_organization.Text) || !Uri.TryCreate(_brokerUrl.Text.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != "https")
-        { MessageBox.Show("Укажи название организации и HTTPS-адрес OAuth-сервера."); return; }
-        var profile = new OrganizationProfile(3, _organization.Text.Trim(), uri.GetLeftPart(UriPartial.Authority).TrimEnd('/'), _mode.SelectedIndex == 1 ? "Newest" : "List", DateTimeOffset.UtcNow);
-        using var dialog = new SaveFileDialog { Filter = "Профиль MicroCRM (*.mcbprofile)|*.mcbprofile", FileName = "MicroCRM-Organization.mcbprofile" };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(profile, new JsonSerializerOptions { WriteIndented = true }));
-        MessageBox.Show("Профиль создан. Он содержит только название организации, HTTPS-адрес сервера и режим поиска. Секретов и токенов в профиле нет.", "MicroCRM Bridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!SaveSettings(false)) return;
+        if (string.IsNullOrWhiteSpace(_settings.OrganizationName) ||
+            string.IsNullOrWhiteSpace(_settings.ClientId) ||
+            string.IsNullOrWhiteSpace(_settings.ClientSecret) ||
+            !Uri.TryCreate(_settings.RedirectUri, UriKind.Absolute, out var redirect) ||
+            redirect.Scheme != Uri.UriSchemeHttps)
+        {
+            MessageBox.Show("Для профиля без сервера укажи название организации, OAuth Client ID, Client Secret и точный HTTPS Redirect URI из настроек интеграции amoCRM.");
+            return;
+        }
+
+        var password = PasswordPromptForm.ShowPrompt(this, "Защита профиля", "Придумай пароль для файла профиля (не менее 12 символов). Передай пароль сотрудникам отдельно от файла.");
+        if (string.IsNullOrEmpty(password)) return;
+        if (password.Length < 12)
+        {
+            MessageBox.Show("Пароль должен содержать не менее 12 символов.");
+            return;
+        }
+        var confirm = PasswordPromptForm.ShowPrompt(this, "Подтверждение пароля", "Повтори пароль для шифрования профиля.");
+        if (!string.Equals(password, confirm, StringComparison.Ordinal))
+        {
+            MessageBox.Show("Пароли не совпадают. Профиль не создан.");
+            return;
+        }
+
+        try
+        {
+            var profile = new LocalOrganizationProfile(
+                1, "MicroCRM Bridge", _settings.OrganizationName, _settings.ClientId,
+                _settings.ClientSecret, _settings.RedirectUri, _settings.MatchMode, DateTimeOffset.UtcNow);
+            var encrypted = OrganizationProfileCrypto.Encrypt(profile, password);
+            using var dialog = new SaveFileDialog { Filter = "Зашифрованный профиль MicroCRM (*.mcbprofile)|*.mcbprofile", FileName = "MicroCRM-Organization.mcbprofile" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(encrypted, new JsonSerializerOptions { WriteIndented = true }));
+            MessageBox.Show("Зашифрованный профиль организации создан. Сотрудникам нужно передать файл и пароль разными каналами. OAuth-токены в профиль не включаются.", "MicroCRM Bridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("Encrypted profile export failed: " + ex.GetType().Name);
+            MessageBox.Show("Не удалось создать профиль: " + ex.Message);
+        }
     }
 
     private void ShowFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
@@ -817,6 +903,104 @@ internal sealed class HelpForm : Form
 }
 
 internal sealed record OrganizationProfile(int SchemaVersion, string OrganizationName, string BrokerUrl, string DefaultMatchMode, DateTimeOffset CreatedUtc, string? Product = null);
+
+internal sealed record LocalOrganizationProfile(
+    int SchemaVersion, string Product, string OrganizationName, string ClientId,
+    string ClientSecret, string RedirectUri, string DefaultMatchMode, DateTimeOffset CreatedUtc);
+
+internal sealed record EncryptedOrganizationProfile(
+    string Format, int Version, string Kdf, int Iterations, string Salt, string Nonce, string Tag, string Ciphertext);
+
+internal static class OrganizationProfileCrypto
+{
+    private const int Iterations = 600_000;
+
+    public static EncryptedOrganizationProfile Encrypt(LocalOrganizationProfile profile, string password)
+    {
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(profile);
+        var key = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
+        var ciphertext = new byte[plaintext.Length];
+        var tag = new byte[16];
+        try
+        {
+            using var aes = new AesGcm(key, 16);
+            aes.Encrypt(nonce, plaintext, ciphertext, tag);
+            return new EncryptedOrganizationProfile(
+                "MicroCRM-Encrypted-Profile", 1, "PBKDF2-SHA256", Iterations,
+                Convert.ToBase64String(salt), Convert.ToBase64String(nonce),
+                Convert.ToBase64String(tag), Convert.ToBase64String(ciphertext));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    public static LocalOrganizationProfile Decrypt(EncryptedOrganizationProfile profile, string password)
+    {
+        if (profile.Format != "MicroCRM-Encrypted-Profile" || profile.Version != 1 ||
+            profile.Kdf != "PBKDF2-SHA256" || profile.Iterations != Iterations)
+            throw new InvalidOperationException("Неподдерживаемый формат зашифрованного профиля.");
+        byte[] salt, nonce, tag, ciphertext;
+        try
+        {
+            salt = Convert.FromBase64String(profile.Salt);
+            nonce = Convert.FromBase64String(profile.Nonce);
+            tag = Convert.FromBase64String(profile.Tag);
+            ciphertext = Convert.FromBase64String(profile.Ciphertext);
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("Файл профиля повреждён или имеет неверный формат.");
+        }
+        if (salt.Length != 16 || nonce.Length != 12 || tag.Length != 16 || ciphertext.Length == 0 || ciphertext.Length > 48 * 1024)
+            throw new InvalidOperationException("Размеры криптографических данных профиля недопустимы.");
+
+        var key = Rfc2898DeriveBytes.Pbkdf2(password, salt, profile.Iterations, HashAlgorithmName.SHA256, 32);
+        var plaintext = new byte[ciphertext.Length];
+        try
+        {
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext);
+            return JsonSerializer.Deserialize<LocalOrganizationProfile>(plaintext)
+                ?? throw new InvalidOperationException("Не удалось прочитать содержимое профиля.");
+        }
+        catch (CryptographicException)
+        {
+            throw new InvalidOperationException("Неверный пароль или файл профиля повреждён.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+}
+
+internal sealed class PasswordPromptForm : Form
+{
+    private readonly TextBox _password = new() { Width = 340, UseSystemPasswordChar = true };
+    private PasswordPromptForm(string title, string prompt)
+    {
+        Text = title; Width = 410; Height = 155; StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+        var label = new Label { Text = prompt, Dock = DockStyle.Top, Height = 42, Padding = new Padding(8) };
+        _password.Left = 18; _password.Top = 48;
+        var ok = new Button { Text = "Продолжить", DialogResult = DialogResult.OK, Left = 190, Top = 82, Width = 90 };
+        var cancel = new Button { Text = "Отмена", DialogResult = DialogResult.Cancel, Left = 286, Top = 82, Width = 90 };
+        Controls.Add(label); Controls.Add(_password); Controls.Add(ok); Controls.Add(cancel);
+        AcceptButton = ok; CancelButton = cancel;
+    }
+
+    public static string? ShowPrompt(IWin32Window owner, string title, string prompt)
+    {
+        using var form = new PasswordPromptForm(title, prompt);
+        return form.ShowDialog(owner) == DialogResult.OK ? form._password.Text : null;
+    }
+}
 
 internal static class BrokerOAuth
 {

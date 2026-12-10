@@ -28,7 +28,8 @@ jobs:
       - name: Compile desktop application
         shell: pwsh
         working-directory: rc4-source
-        run: dotnet build .\src\MicroCRM.Bridge.csproj -c Release -r win-x64      - name: Run encrypted profile crypto self-tests
+        run: dotnet build .\src\MicroCRM.Bridge.csproj -c Release -r win-x64
+      - name: Run encrypted profile crypto self-tests
         shell: pwsh
         working-directory: rc4-source
         run: dotnet run --project .\src\MicroCRM.Bridge.csproj -c Release --no-build -- --self-test-profile-crypto

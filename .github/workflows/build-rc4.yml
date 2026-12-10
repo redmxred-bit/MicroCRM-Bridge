@@ -12,6 +12,8 @@ on:
       - rc4-source/broker/**
       - rc4-source/installer/**
       - rc4-source/scripts/**
+      - rc4-source/oauth-callback.html
+      - rc4-source/LOCAL-SETUP-GUIDE.md
 
 permissions:
   contents: read

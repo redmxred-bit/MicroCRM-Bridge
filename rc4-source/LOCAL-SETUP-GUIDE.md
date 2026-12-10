@@ -8,7 +8,7 @@ This setup lets one administrator configure the amoCRM integration once and dist
 2. Set its Redirect URI to the HTTPS URL where the static `oauth-callback.html` page is hosted. The URI entered in MicroCRM Bridge must match the integration setting exactly.
 3. Host `oauth-callback.html` on a static HTTPS host. GitHub Pages or an existing company website can be used; no application server or database is required. The callback page only displays the returned URL and does not send the authorization code to a backend.
 
-   **Free GitHub Pages option for this repository:** after this change is merged, open repository Settings → Pages, select **Deploy from a branch**, choose branch `import/1.0.0-rc4-source` and folder `/ (root)`, then save. The callback URL will be `https://redmxred-bit.github.io/MicroCRM-Bridge/rc4-source/oauth-callback.html`. Use that exact URL as the Redirect URI in amoCRM and in the admin profile.
+   **Free GitHub Pages option for this repository:** the repository contains an Actions workflow that publishes this callback page automatically from branch `import/1.0.0-rc4-source`. The workflow also attempts to enable GitHub Pages. After its first successful run, the callback URL is `https://redmxred-bit.github.io/MicroCRM-Bridge/rc4-source/oauth-callback.html`. Use that exact URL as the Redirect URI in amoCRM and in the admin profile. If the deployment fails because Pages cannot be enabled automatically, open repository Settings → Pages and select **GitHub Actions** as the build and deployment source, then rerun the workflow.
 4. Open MicroCRM Bridge on the administrator's PC and enable administrator mode.
 5. Enter the organization name, OAuth Client ID, OAuth Client Secret, and exact HTTPS Redirect URI. Leave Broker URL empty for local mode.
 6. Export the organization profile. Choose a long passphrase (at least 12 characters).
@@ -37,4 +37,4 @@ Each employee performs their own OAuth authorization. Access and refresh tokens 
 
 ## Current implementation boundary
 
-The local profile encryption/import/export and direct OAuth authorization flow are implemented in the feature branch. Build and crypto self-tests are run by GitHub Actions. A live authorization against a real amoCRM tenant, a full Windows installer build, and the final public hosting configuration still require separate verification.
+The local profile encryption/import/export and direct OAuth authorization flow are merged into `import/1.0.0-rc4-source`. GitHub Actions successfully compiled the Windows x64 application, ran static package validation and encrypted-profile self-tests, published the desktop EXE and OAuth Broker, built the Inno Setup installer, and assembled the release ZIP. The callback hosting workflow is configured to publish the static page through GitHub Pages. A live authorization against a real amoCRM tenant and end-to-end MicroSIP call testing have not been performed.

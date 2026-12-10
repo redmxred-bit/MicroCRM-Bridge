@@ -422,7 +422,7 @@ internal sealed class MainForm : Form
         _settings.OAuthStatePending = state;
         SettingsStore.Save(_settings);
         var authUrl = AmoHost.BaseUrl(_settings) + "/oauth?client_id=" + Uri.EscapeDataString(_settings.ClientId) +
-                      "&state=" + Uri.EscapeDataString(state) + "&mode=post_message";
+                      "&state=" + Uri.EscapeDataString(state);
         if (!BrowserOpener.TryOpen(authUrl, _settings, out var error))
         {
             _settings.OAuthStatePending = "";

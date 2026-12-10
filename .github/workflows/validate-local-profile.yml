@@ -32,4 +32,4 @@ jobs:
       - name: Run encrypted profile crypto self-tests
         shell: pwsh
         working-directory: rc4-source
-        run: .\src\bin\Release\net8.0-windows\win-x64\MicroCRM.Bridge.exe --self-test-profile-crypto
+        run: dotnet .\src\bin\Release\net8.0-windows\win-x64\MicroCRM.Bridge.dll --self-test-profile-crypto

@@ -1,0 +1,51 @@
+name: Deploy OAuth callback to GitHub Pages
+
+on:
+  push:
+    branches:
+      - import/1.0.0-rc4-source
+    paths:
+      - rc4-source/oauth-callback.html
+      - .github/workflows/deploy-oauth-callback-pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Prepare callback site
+        shell: bash
+        run: |
+          mkdir -p _site/rc4-source
+          cp rc4-source/oauth-callback.html _site/rc4-source/oauth-callback.html
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy callback page
+        id: deployment
+        uses: actions/deploy-pages@v4

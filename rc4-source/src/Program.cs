@@ -607,6 +607,7 @@ internal sealed class MainForm : Form
         _managerStatus.Visible = !admin;
         if (_enrollButton is not null) _enrollButton.Visible = !admin;
         if (_exportProfileButton is not null) _exportProfileButton.Visible = admin;
+        ApplyBrokerMode();
     }
 
     private void SetFieldVisibility(Control input, bool visible)
@@ -623,9 +624,10 @@ internal sealed class MainForm : Form
         var brokerMode = !string.IsNullOrWhiteSpace(_brokerUrl.Text);
         foreach (var target in new Control[] { _clientId, _clientSecret, _redirectUri, _authCode })
         {
-            target.Visible = !brokerMode;
+            var visible = !brokerMode && (target == _authCode || _adminMode.Checked);
+            target.Visible = visible;
             var index = _settingsPanel.Controls.IndexOf(target);
-            if (index > 0 && _settingsPanel.Controls[index - 1] is Label label) label.Visible = !brokerMode;
+            if (index > 0 && _settingsPanel.Controls[index - 1] is Label label) label.Visible = visible;
         }
         foreach (Control control in _settingsPanel.Controls)
         {

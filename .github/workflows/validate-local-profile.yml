@@ -28,4 +28,4 @@ jobs:
       - name: Compile desktop application
         shell: pwsh
         working-directory: rc4-source
-        run: dotnet build .\src\MicroCRM.Bridge.csproj -c Release -r win-x64 --no-restore
+        run: dotnet build .\src\MicroCRM.Bridge.csproj -c Release -r win-x64

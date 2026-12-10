@@ -53,6 +53,8 @@ jobs:
           Copy-Item .\publish\MicroCRM.Bridge.exe .\artifacts\bundle\
           Copy-Item .\broker\publish .\artifacts\bundle\broker -Recurse
           Copy-Item .\artifacts\installer\MicroCRM-Bridge-Setup-1.0.0-rc4.exe .\artifacts\bundle\
+          Copy-Item .\oauth-callback.html .\artifacts\bundle\
+          Copy-Item .\LOCAL-SETUP-GUIDE.md .\artifacts\bundle\
           Compress-Archive -Path .\artifacts\bundle\* -DestinationPath .\artifacts\MicroCRM-Bridge-1.0.0-rc4-Windows-x64.zip -Force
       - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4

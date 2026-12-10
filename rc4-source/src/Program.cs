@@ -62,6 +62,7 @@ internal sealed class AppSettings
     public bool RunAtStartup { get; set; }
     public bool MinimizeToTray { get; set; } = true;
     public string RedirectUri { get; set; } = "https://example.com/";
+    public string OAuthStatePending { get; set; } = "";
 
     [JsonIgnore] public string ManagerToken { get => Dpapi.Unprotect(ManagerTokenProtected); set => ManagerTokenProtected = Dpapi.Protect(value); }
     [JsonIgnore] public string ClientSecret { get => Dpapi.Unprotect(ClientSecretProtected); set => ClientSecretProtected = Dpapi.Protect(value); }
@@ -130,7 +131,7 @@ internal sealed class MainForm : Form
     private readonly TextBox _clientId = new() { Width = 350 };
     private readonly TextBox _clientSecret = new() { Width = 350, UseSystemPasswordChar = true };
     private readonly TextBox _redirectUri = new() { Width = 350 };
-    private readonly TextBox _authCode = new() { Width = 350, PlaceholderText = "Вставь Authorization code из amoCRM" };
+    private readonly TextBox _authCode = new() { Width = 350, PlaceholderText = "Вставь полный URL возврата из адресной строки браузера" };
     private readonly CheckBox _startup = new() { Text = "Запускать вместе с Windows", AutoSize = true };
     private readonly CheckBox _tray = new() { Text = "Сворачивать в системный трей при закрытии", AutoSize = true };
     private readonly Label _connection = new() { AutoSize = true, ForeColor = Color.DarkRed, Text = "amoCRM: не подключена" };
@@ -214,11 +215,11 @@ internal sealed class MainForm : Form
         AddField(panel, "OAuth Client ID интеграции amoCRM", _clientId);
         AddField(panel, "OAuth Client Secret интеграции", _clientSecret);
         AddField(panel, "Redirect URI (должен совпадать с настройкой интеграции)", _redirectUri);
-        AddField(panel, "Authorization code (вставить перед подключением)", _authCode);
+        AddField(panel, "Полный URL возврата после входа в amoCRM", _authCode);
         panel.Controls.Add(_startup); panel.Controls.Add(_tray);
 
         var oauthNote = new Label { AutoSize = true, MaximumSize = new Size(500, 0), ForeColor = Color.DimGray,
-            Text = "Для рабочего места менеджера импортируй профиль организации. Если указан сервер OAuth, менеджер авторизуется через него, а Client Secret остаётся только на сервере. Прямой OAuth ниже оставлен для локального тестирования." };
+            Text = "Локальный режим: импортируй зашифрованный профиль организации, нажми «Открыть авторизацию amoCRM», войди в свою учётную запись, скопируй полный URL возврата из адресной строки и вставь его ниже. Каждый сотрудник получает собственные токены; сервер Broker не требуется." };
         panel.Controls.Add(oauthNote);
         DetectMicroSip(false);
         ApplyBrokerMode();
@@ -232,7 +233,9 @@ internal sealed class MainForm : Form
         var buttons = new FlowLayoutPanel { Width = 500, Height = 88, Padding = new Padding(0, 8, 0, 0) };
         var save = new Button { Text = "Сохранить настройки", AutoSize = true };
         save.Click += (_, _) => SaveSettings(true);
-        var connect = new Button { Text = "Подключить amoCRM", AutoSize = true };
+        var authorize = new Button { Text = "Открыть авторизацию amoCRM", AutoSize = true };
+        authorize.Click += (_, _) => { if (SaveSettings(false)) StartOAuthAuthorization(); };
+        var connect = new Button { Text = "Завершить подключение", AutoSize = true };
         connect.Click += async (_, _) => { if (SaveSettings(false)) await ConnectAmoAsync(_authCode.Text.Trim()); };
         var test = new Button { Text = "Проверить подключение", AutoSize = true };
         test.Click += async (_, _) => { if (SaveSettings(false)) await TestConnectionAsync(); };
@@ -240,7 +243,7 @@ internal sealed class MainForm : Form
         hook.Click += (_, _) => { if (SaveSettings(false)) InstallHook(); };
         var diagnostics = new Button { Text = "Диагностика рабочего места…", AutoSize = true };
         diagnostics.Click += async (_, _) => await RunDiagnosticsAsync();
-        buttons.Controls.Add(save); buttons.Controls.Add(connect); buttons.Controls.Add(test); buttons.Controls.Add(hook); buttons.Controls.Add(diagnostics); panel.Controls.Add(buttons);
+        buttons.Controls.Add(save); buttons.Controls.Add(authorize); buttons.Controls.Add(connect); buttons.Controls.Add(test); buttons.Controls.Add(hook); buttons.Controls.Add(diagnostics); panel.Controls.Add(buttons);
 
         var extras = new FlowLayoutPanel { Width = 500, Height = 76 };
         var log = new Button { Text = "Открыть журнал", AutoSize = true };
@@ -395,6 +398,50 @@ internal sealed class MainForm : Form
         catch (Exception ex) { AppLog.Write("Manager enrollment: " + ex.Message); MessageBox.Show("Не удалось активировать доступ: " + ex.Message); }
     }
 
+    private void StartOAuthAuthorization()
+    {
+        if (!string.IsNullOrWhiteSpace(_settings.BrokerUrl))
+        {
+            MessageBox.Show("Для этой организации включён OAuth Broker. Используй обычное подключение через сервер.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_settings.AccountHost) || string.IsNullOrWhiteSpace(_settings.ClientId) ||
+            string.IsNullOrWhiteSpace(_settings.ClientSecret) || !Uri.TryCreate(_settings.RedirectUri, UriKind.Absolute, out var redirect) ||
+            redirect.Scheme != Uri.UriSchemeHttps)
+        {
+            MessageBox.Show("Сначала импортируй профиль организации и укажи домен amoCRM. Client ID, Client Secret и HTTPS Redirect URI должны быть заполнены.");
+            return;
+        }
+
+        var state = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        _settings.OAuthStatePending = state;
+        SettingsStore.Save(_settings);
+        var authUrl = AmoHost.BaseUrl(_settings) + "/oauth?client_id=" + Uri.EscapeDataString(_settings.ClientId) +
+                      "&state=" + Uri.EscapeDataString(state) + "&mode=post_message";
+        if (!BrowserOpener.TryOpen(authUrl, _settings, out var error))
+        {
+            _settings.OAuthStatePending = "";
+            SettingsStore.Save(_settings);
+            MessageBox.Show("Не удалось открыть браузер: " + error);
+            return;
+        }
+        MessageBox.Show("Войди в amoCRM под своей учётной записью. После перенаправления на Redirect URI скопируй полный адрес из адресной строки браузера и вставь его в поле Authorization URL. Затем нажми «Завершить подключение». Код авторизации действует ограниченное время.");
+    }
+
+    private static Dictionary<string, string> ParseOAuthQuery(Uri uri)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var query = uri.Query.TrimStart('?');
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = pair.Split('=', 2);
+            var key = Uri.UnescapeDataString(parts[0].Replace('+', ' '));
+            var value = parts.Length > 1 ? Uri.UnescapeDataString(parts[1].Replace('+', ' ')) : "";
+            result[key] = value;
+        }
+        return result;
+    }
+
     private async Task ConnectAmoAsync(string code)
     {
         if (!string.IsNullOrWhiteSpace(_settings.BrokerUrl))
@@ -428,13 +475,24 @@ internal sealed class MainForm : Form
             }
             return;
         }
-        if (string.IsNullOrWhiteSpace(_settings.AccountHost) || string.IsNullOrWhiteSpace(_settings.ClientId) || string.IsNullOrWhiteSpace(_settings.ClientSecret) || string.IsNullOrWhiteSpace(code))
-        { MessageBox.Show("Укажи адрес amoCRM, Client ID, Client Secret и Authorization code."); return; }
+        if (string.IsNullOrWhiteSpace(_settings.AccountHost) || string.IsNullOrWhiteSpace(_settings.ClientId) || string.IsNullOrWhiteSpace(_settings.ClientSecret) ||
+            !Uri.TryCreate(code, UriKind.Absolute, out var callbackUri) ||
+            !string.Equals(callbackUri.GetLeftPart(UriPartial.Path).TrimEnd('/'), _settings.RedirectUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+        { MessageBox.Show("Вставь полный URL перенаправления amoCRM. Адрес должен совпадать с Redirect URI из профиля."); return; }
+
+        var callbackValues = ParseOAuthQuery(callbackUri);
+        if (!callbackValues.TryGetValue("code", out var authorizationCode) || string.IsNullOrWhiteSpace(authorizationCode) ||
+            !callbackValues.TryGetValue("state", out var returnedState) || string.IsNullOrWhiteSpace(_settings.OAuthStatePending) ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(returnedState), Encoding.UTF8.GetBytes(_settings.OAuthStatePending)))
+        {
+            MessageBox.Show("Не удалось проверить OAuth callback: отсутствует код или state не совпадает. Запусти авторизацию заново.");
+            return;
+        }
         try
         {
             _connection.Text = "amoCRM: получаем токены…";
             _connection.ForeColor = Color.DarkOrange;
-            var tokens = await OAuthFlow.ExchangeCodeAsync(_settings, code);
+            var tokens = await OAuthFlow.ExchangeCodeAsync(_settings, authorizationCode);
             _authCode.Clear();
             _settings.AccessToken = tokens.AccessToken;
             _settings.RefreshToken = tokens.RefreshToken;

@@ -839,7 +839,7 @@ internal static class BrokerOAuth
             using var startResponse = await http.SendAsync(startRequest);
             if (startResponse.StatusCode != HttpStatusCode.Redirect || startResponse.Headers.Location is null)
                 throw new InvalidOperationException("Сервер организации отклонил запрос авторизации: " + await startResponse.Content.ReadAsStringAsync());
-            var acceptTask = listener.AcceptTcpClientAsync().AsTask();
+            var acceptTask = listener.AcceptTcpClientAsync();
             if (!BrowserOpener.TryOpen(startResponse.Headers.Location.ToString(), settings, out var browserError))
                 throw new InvalidOperationException("Не удалось открыть окно авторизации в выбранном браузере: " + browserError);
             var completed = await Task.WhenAny(acceptTask, Task.Delay(TimeSpan.FromMinutes(3)));

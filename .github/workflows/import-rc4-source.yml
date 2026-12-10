@@ -1,0 +1,45 @@
+name: Import 1.0.0-rc4 source archive
+
+on:
+  push:
+    branches:
+      - release/0.3.0-admin-onboarding
+    paths:
+      - ".github/workflows/import-rc4-source.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/0.3.0-admin-onboarding
+          fetch-depth: 0
+      - name: Extract RC4 archive
+        shell: pwsh
+        run: |
+          $archive = Join-Path $PWD "MicroCRM-Bridge-1.0.0-rc4-source.zip"
+          if (!(Test-Path $archive)) { throw "RC4 source archive not found" }
+          $temp = Join-Path $env:RUNNER_TEMP "rc4-source"
+          Expand-Archive -LiteralPath $archive -DestinationPath $temp -Force
+          $roots = Get-ChildItem -LiteralPath $temp
+          if ($roots.Count -ne 1 -or !$roots[0].PSIsContainer) { throw "Unexpected archive layout" }
+          $destination = Join-Path $PWD "rc4-source"
+          if (Test-Path $destination) { Remove-Item $destination -Recurse -Force }
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          Copy-Item -Path (Join-Path $roots[0].FullName "*") -Destination $destination -Recurse -Force
+          Get-ChildItem -LiteralPath $destination -Recurse | Select-Object FullName,Length
+      - name: Commit extracted source on an isolated branch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B import/1.0.0-rc4-source
+          git add rc4-source
+          git commit -m "chore: unpack 1.0.0-rc4 source archive for review"
+          git push --force origin import/1.0.0-rc4-source

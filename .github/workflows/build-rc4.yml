@@ -5,12 +5,15 @@ on:
   push:
     branches:
       - import/1.0.0-rc4-source
+      - feature/local-organization-profile
     paths:
       - .github/workflows/build-rc4.yml
       - rc4-source/src/**
       - rc4-source/broker/**
       - rc4-source/installer/**
       - rc4-source/scripts/**
+      - rc4-source/oauth-callback.html
+      - rc4-source/LOCAL-SETUP-GUIDE.md
 
 permissions:
   contents: read
@@ -52,6 +55,8 @@ jobs:
           Copy-Item .\publish\MicroCRM.Bridge.exe .\artifacts\bundle\
           Copy-Item .\broker\publish .\artifacts\bundle\broker -Recurse
           Copy-Item .\artifacts\installer\MicroCRM-Bridge-Setup-1.0.0-rc4.exe .\artifacts\bundle\
+          Copy-Item .\oauth-callback.html .\artifacts\bundle\
+          Copy-Item .\LOCAL-SETUP-GUIDE.md .\artifacts\bundle\
           Compress-Archive -Path .\artifacts\bundle\* -DestinationPath .\artifacts\MicroCRM-Bridge-1.0.0-rc4-Windows-x64.zip -Force
       - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4

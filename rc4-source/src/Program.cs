@@ -19,6 +19,11 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (args.Length > 0 && args[0].Equals("--self-test-profile-crypto", StringComparison.OrdinalIgnoreCase))
+        {
+            OrganizationProfileCrypto.RunSelfTests();
+            return;
+        }
         var settings = SettingsStore.Load();
 
         if (args.Length > 0 && args[0].Equals("--call-answer", StringComparison.OrdinalIgnoreCase))
@@ -62,6 +67,7 @@ internal sealed class AppSettings
     public bool RunAtStartup { get; set; }
     public bool MinimizeToTray { get; set; } = true;
     public string RedirectUri { get; set; } = "https://example.com/";
+    public string OAuthStatePending { get; set; } = "";
 
     [JsonIgnore] public string ManagerToken { get => Dpapi.Unprotect(ManagerTokenProtected); set => ManagerTokenProtected = Dpapi.Protect(value); }
     [JsonIgnore] public string ClientSecret { get => Dpapi.Unprotect(ClientSecretProtected); set => ClientSecretProtected = Dpapi.Protect(value); }
@@ -130,7 +136,7 @@ internal sealed class MainForm : Form
     private readonly TextBox _clientId = new() { Width = 350 };
     private readonly TextBox _clientSecret = new() { Width = 350, UseSystemPasswordChar = true };
     private readonly TextBox _redirectUri = new() { Width = 350 };
-    private readonly TextBox _authCode = new() { Width = 350, PlaceholderText = "Вставь Authorization code из amoCRM" };
+    private readonly TextBox _authCode = new() { Width = 350, PlaceholderText = "Вставь полный URL возврата из адресной строки браузера" };
     private readonly CheckBox _startup = new() { Text = "Запускать вместе с Windows", AutoSize = true };
     private readonly CheckBox _tray = new() { Text = "Сворачивать в системный трей при закрытии", AutoSize = true };
     private readonly Label _connection = new() { AutoSize = true, ForeColor = Color.DarkRed, Text = "amoCRM: не подключена" };
@@ -214,11 +220,11 @@ internal sealed class MainForm : Form
         AddField(panel, "OAuth Client ID интеграции amoCRM", _clientId);
         AddField(panel, "OAuth Client Secret интеграции", _clientSecret);
         AddField(panel, "Redirect URI (должен совпадать с настройкой интеграции)", _redirectUri);
-        AddField(panel, "Authorization code (вставить перед подключением)", _authCode);
+        AddField(panel, "Полный URL возврата после входа в amoCRM", _authCode);
         panel.Controls.Add(_startup); panel.Controls.Add(_tray);
 
         var oauthNote = new Label { AutoSize = true, MaximumSize = new Size(500, 0), ForeColor = Color.DimGray,
-            Text = "Для рабочего места менеджера импортируй профиль организации. Если указан сервер OAuth, менеджер авторизуется через него, а Client Secret остаётся только на сервере. Прямой OAuth ниже оставлен для локального тестирования." };
+            Text = "Локальный режим: импортируй зашифрованный профиль организации, нажми «Открыть авторизацию amoCRM», войди в свою учётную запись, скопируй полный URL возврата из адресной строки и вставь его ниже. Каждый сотрудник получает собственные токены; сервер Broker не требуется." };
         panel.Controls.Add(oauthNote);
         DetectMicroSip(false);
         ApplyBrokerMode();
@@ -232,7 +238,9 @@ internal sealed class MainForm : Form
         var buttons = new FlowLayoutPanel { Width = 500, Height = 88, Padding = new Padding(0, 8, 0, 0) };
         var save = new Button { Text = "Сохранить настройки", AutoSize = true };
         save.Click += (_, _) => SaveSettings(true);
-        var connect = new Button { Text = "Подключить amoCRM", AutoSize = true };
+        var authorize = new Button { Text = "Открыть авторизацию amoCRM", AutoSize = true };
+        authorize.Click += (_, _) => { if (SaveSettings(false)) StartOAuthAuthorization(); };
+        var connect = new Button { Text = "Завершить подключение", AutoSize = true };
         connect.Click += async (_, _) => { if (SaveSettings(false)) await ConnectAmoAsync(_authCode.Text.Trim()); };
         var test = new Button { Text = "Проверить подключение", AutoSize = true };
         test.Click += async (_, _) => { if (SaveSettings(false)) await TestConnectionAsync(); };
@@ -240,7 +248,7 @@ internal sealed class MainForm : Form
         hook.Click += (_, _) => { if (SaveSettings(false)) InstallHook(); };
         var diagnostics = new Button { Text = "Диагностика рабочего места…", AutoSize = true };
         diagnostics.Click += async (_, _) => await RunDiagnosticsAsync();
-        buttons.Controls.Add(save); buttons.Controls.Add(connect); buttons.Controls.Add(test); buttons.Controls.Add(hook); buttons.Controls.Add(diagnostics); panel.Controls.Add(buttons);
+        buttons.Controls.Add(save); buttons.Controls.Add(authorize); buttons.Controls.Add(connect); buttons.Controls.Add(test); buttons.Controls.Add(hook); buttons.Controls.Add(diagnostics); panel.Controls.Add(buttons);
 
         var extras = new FlowLayoutPanel { Width = 500, Height = 76 };
         var log = new Button { Text = "Открыть журнал", AutoSize = true };
@@ -334,7 +342,7 @@ internal sealed class MainForm : Form
     private bool SaveSettings(bool showMessage)
     {
         var redirectText = _redirectUri.Text.Trim();
-        if (!Uri.TryCreate(redirectText, UriKind.Absolute, out var redirect) || redirect.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(redirectText, UriKind.Absolute, out var redirect) || redirect.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(redirect.UserInfo) || !string.IsNullOrEmpty(redirect.Query) || !string.IsNullOrEmpty(redirect.Fragment))
         { MessageBox.Show("Redirect URI должен быть полным HTTPS-адресом, например https://example.com/."); return false; }
         var host = AmoHost.Normalize(_host.Text);
         if (!string.IsNullOrWhiteSpace(_host.Text) && host is null)
@@ -395,6 +403,50 @@ internal sealed class MainForm : Form
         catch (Exception ex) { AppLog.Write("Manager enrollment: " + ex.Message); MessageBox.Show("Не удалось активировать доступ: " + ex.Message); }
     }
 
+    private void StartOAuthAuthorization()
+    {
+        if (!string.IsNullOrWhiteSpace(_settings.BrokerUrl))
+        {
+            MessageBox.Show("Для этой организации включён OAuth Broker. Используй обычное подключение через сервер.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_settings.AccountHost) || string.IsNullOrWhiteSpace(_settings.ClientId) ||
+            string.IsNullOrWhiteSpace(_settings.ClientSecret) || !Uri.TryCreate(_settings.RedirectUri, UriKind.Absolute, out var redirect) ||
+            redirect.Scheme != Uri.UriSchemeHttps)
+        {
+            MessageBox.Show("Сначала импортируй профиль организации и укажи домен amoCRM. Client ID, Client Secret и HTTPS Redirect URI должны быть заполнены.");
+            return;
+        }
+
+        var state = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        _settings.OAuthStatePending = state;
+        SettingsStore.Save(_settings);
+        var authUrl = AmoHost.BaseUrl(_settings) + "/oauth?client_id=" + Uri.EscapeDataString(_settings.ClientId) +
+                      "&state=" + Uri.EscapeDataString(state);
+        if (!BrowserOpener.TryOpen(authUrl, _settings, out var error))
+        {
+            _settings.OAuthStatePending = "";
+            SettingsStore.Save(_settings);
+            MessageBox.Show("Не удалось открыть браузер: " + error);
+            return;
+        }
+        MessageBox.Show("Войди в amoCRM под своей учётной записью. После перенаправления на Redirect URI скопируй полный адрес из адресной строки браузера и вставь его в поле Authorization URL. Затем нажми «Завершить подключение». Код авторизации действует ограниченное время.");
+    }
+
+    private static Dictionary<string, string> ParseOAuthQuery(Uri uri)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var query = uri.Query.TrimStart('?');
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = pair.Split('=', 2);
+            var key = Uri.UnescapeDataString(parts[0].Replace('+', ' '));
+            var value = parts.Length > 1 ? Uri.UnescapeDataString(parts[1].Replace('+', ' ')) : "";
+            result[key] = value;
+        }
+        return result;
+    }
+
     private async Task ConnectAmoAsync(string code)
     {
         if (!string.IsNullOrWhiteSpace(_settings.BrokerUrl))
@@ -428,13 +480,25 @@ internal sealed class MainForm : Form
             }
             return;
         }
-        if (string.IsNullOrWhiteSpace(_settings.AccountHost) || string.IsNullOrWhiteSpace(_settings.ClientId) || string.IsNullOrWhiteSpace(_settings.ClientSecret) || string.IsNullOrWhiteSpace(code))
-        { MessageBox.Show("Укажи адрес amoCRM, Client ID, Client Secret и Authorization code."); return; }
+        if (string.IsNullOrWhiteSpace(_settings.AccountHost) || string.IsNullOrWhiteSpace(_settings.ClientId) || string.IsNullOrWhiteSpace(_settings.ClientSecret) ||
+            !Uri.TryCreate(code, UriKind.Absolute, out var callbackUri) ||
+            !Uri.TryCreate(_settings.RedirectUri, UriKind.Absolute, out var registeredRedirect) ||
+            Uri.Compare(callbackUri, registeredRedirect, UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped, StringComparison.Ordinal) != 0)
+        { MessageBox.Show("Вставь полный URL перенаправления amoCRM. Адрес должен совпадать с Redirect URI из профиля."); return; }
+
+        var callbackValues = ParseOAuthQuery(callbackUri);
+        if (!callbackValues.TryGetValue("code", out var authorizationCode) || string.IsNullOrWhiteSpace(authorizationCode) ||
+            !callbackValues.TryGetValue("state", out var returnedState) || string.IsNullOrWhiteSpace(_settings.OAuthStatePending) ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(returnedState), Encoding.UTF8.GetBytes(_settings.OAuthStatePending)))
+        {
+            MessageBox.Show("Не удалось проверить OAuth callback: отсутствует код или state не совпадает. Запусти авторизацию заново.");
+            return;
+        }
         try
         {
             _connection.Text = "amoCRM: получаем токены…";
             _connection.ForeColor = Color.DarkOrange;
-            var tokens = await OAuthFlow.ExchangeCodeAsync(_settings, code);
+            var tokens = await OAuthFlow.ExchangeCodeAsync(_settings, authorizationCode);
             _authCode.Clear();
             _settings.AccessToken = tokens.AccessToken;
             _settings.RefreshToken = tokens.RefreshToken;
@@ -543,6 +607,7 @@ internal sealed class MainForm : Form
         _managerStatus.Visible = !admin;
         if (_enrollButton is not null) _enrollButton.Visible = !admin;
         if (_exportProfileButton is not null) _exportProfileButton.Visible = admin;
+        ApplyBrokerMode();
     }
 
     private void SetFieldVisibility(Control input, bool visible)
@@ -559,9 +624,10 @@ internal sealed class MainForm : Form
         var brokerMode = !string.IsNullOrWhiteSpace(_brokerUrl.Text);
         foreach (var target in new Control[] { _clientId, _clientSecret, _redirectUri, _authCode })
         {
-            target.Visible = !brokerMode;
+            var visible = !brokerMode && (target == _authCode || _adminMode.Checked);
+            target.Visible = visible;
             var index = _settingsPanel.Controls.IndexOf(target);
-            if (index > 0 && _settingsPanel.Controls[index - 1] is Label label) label.Visible = !brokerMode;
+            if (index > 0 && _settingsPanel.Controls[index - 1] is Label label) label.Visible = visible;
         }
         foreach (Control control in _settingsPanel.Controls)
         {
@@ -588,6 +654,58 @@ internal sealed class MainForm : Form
 
             using var document = JsonDocument.Parse(File.ReadAllText(dialog.FileName));
             var root = document.RootElement;
+
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("Format", out var format) &&
+                format.GetString() == "MicroCRM-Encrypted-Profile")
+            {
+                var password = PasswordPromptForm.ShowPrompt(this, "Импорт профиля", "Введи пароль, который администратор передал отдельно от файла.");
+                if (string.IsNullOrEmpty(password)) return;
+                var encrypted = JsonSerializer.Deserialize<EncryptedOrganizationProfile>(root.GetRawText())
+                    ?? throw new InvalidOperationException("Файл профиля повреждён.");
+                var localProfile = OrganizationProfileCrypto.Decrypt(encrypted, password);
+                if (localProfile.SchemaVersion != 1 || localProfile.Product != "MicroCRM Bridge" ||
+                    string.IsNullOrWhiteSpace(localProfile.OrganizationName) ||
+                    string.IsNullOrWhiteSpace(localProfile.ClientId) ||
+                    string.IsNullOrWhiteSpace(localProfile.ClientSecret) ||
+                    !Uri.TryCreate(localProfile.RedirectUri, UriKind.Absolute, out var localRedirect) ||
+                    localRedirect.Scheme != Uri.UriSchemeHttps)
+                    throw new InvalidOperationException("Профиль не содержит корректные параметры OAuth.");
+                var confirmLocal = MessageBox.Show(
+                    $"Импортировать зашифрованный профиль?\\n\\nОрганизация: {localProfile.OrganizationName}\\nRedirect URI: {localRedirect.GetLeftPart(UriPartial.Authority)}\\n\\nClient Secret будет сохранён через DPAPI для текущего пользователя Windows. Токены amoCRM не импортируются.",
+                    "Подтверждение импорта", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                if (confirmLocal != DialogResult.OK) return;
+
+                _settings.OrganizationName = localProfile.OrganizationName.Trim();
+                _settings.BrokerUrl = "";
+                _settings.ManagerToken = "";
+                _settings.ManagerId = "";
+                _settings.ClientId = localProfile.ClientId.Trim();
+                _settings.ClientSecret = localProfile.ClientSecret;
+                _settings.RedirectUri = localProfile.RedirectUri.Trim();
+                _settings.MatchMode = localProfile.DefaultMatchMode == "Newest" ? "Newest" : "List";
+                _settings.AccessToken = "";
+                _settings.RefreshToken = "";
+                _settings.TokenExpiresAt = 0;
+                _organization.Text = _settings.OrganizationName;
+                _brokerUrl.Clear();
+                _clientId.Text = _settings.ClientId;
+                _clientSecret.Text = _settings.ClientSecret;
+                _redirectUri.Text = _settings.RedirectUri;
+                _mode.SelectedIndex = _settings.MatchMode == "Newest" ? 1 : 0;
+                SettingsStore.Save(_settings);
+                _adminMode.Checked = false;
+                ApplyBrokerMode();
+                ApplyRoleMode();
+                _managerStatus.Text = "Локальный OAuth: готов к авторизации";
+                _managerStatus.ForeColor = Color.DarkGreen;
+                _connection.Text = "amoCRM: требуется личная авторизация";
+                _connection.ForeColor = Color.DarkOrange;
+                if (_profileHint is not null) _profileHint.Text = "Локальный профиль организации импортирован. Подключи свою учётную запись amoCRM.";
+                if (_importProfileButton is not null) _importProfileButton.Text = "Импортировать другой профиль…";
+                MessageBox.Show("Профиль импортирован. Теперь укажи домен своей amoCRM, получи Authorization code по Redirect URI и подключи личную учётную запись. Токены будут храниться только на этом компьютере.", "MicroCRM Bridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             if (root.ValueKind != JsonValueKind.Object)
                 throw new InvalidOperationException("Файл профиля должен содержать JSON-объект.");
             if (ContainsForbiddenProfileProperty(root))
@@ -674,13 +792,52 @@ internal sealed class MainForm : Form
 
     private void ExportOrganizationProfile()
     {
-        if (string.IsNullOrWhiteSpace(_organization.Text) || !Uri.TryCreate(_brokerUrl.Text.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != "https")
-        { MessageBox.Show("Укажи название организации и HTTPS-адрес OAuth-сервера."); return; }
-        var profile = new OrganizationProfile(3, _organization.Text.Trim(), uri.GetLeftPart(UriPartial.Authority).TrimEnd('/'), _mode.SelectedIndex == 1 ? "Newest" : "List", DateTimeOffset.UtcNow);
-        using var dialog = new SaveFileDialog { Filter = "Профиль MicroCRM (*.mcbprofile)|*.mcbprofile", FileName = "MicroCRM-Organization.mcbprofile" };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(profile, new JsonSerializerOptions { WriteIndented = true }));
-        MessageBox.Show("Профиль создан. Он содержит только название организации, HTTPS-адрес сервера и режим поиска. Секретов и токенов в профиле нет.", "MicroCRM Bridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!SaveSettings(false)) return;
+        if (!string.IsNullOrWhiteSpace(_settings.BrokerUrl))
+        {
+            MessageBox.Show("Для экспорта локального профиля очисти поле Broker URL. В этом режиме сотрудники подключаются напрямую к amoCRM без сервера.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_settings.OrganizationName) ||
+            string.IsNullOrWhiteSpace(_settings.ClientId) ||
+            string.IsNullOrWhiteSpace(_settings.ClientSecret) ||
+            !Uri.TryCreate(_settings.RedirectUri, UriKind.Absolute, out var redirect) ||
+            redirect.Scheme != Uri.UriSchemeHttps)
+        {
+            MessageBox.Show("Для профиля без сервера укажи название организации, OAuth Client ID, Client Secret и точный HTTPS Redirect URI из настроек интеграции amoCRM.");
+            return;
+        }
+
+        var password = PasswordPromptForm.ShowPrompt(this, "Защита профиля", "Придумай пароль для файла профиля (не менее 12 символов). Передай пароль сотрудникам отдельно от файла.");
+        if (string.IsNullOrEmpty(password)) return;
+        if (password.Length < 12)
+        {
+            MessageBox.Show("Пароль должен содержать не менее 12 символов.");
+            return;
+        }
+        var confirm = PasswordPromptForm.ShowPrompt(this, "Подтверждение пароля", "Повтори пароль для шифрования профиля.");
+        if (!string.Equals(password, confirm, StringComparison.Ordinal))
+        {
+            MessageBox.Show("Пароли не совпадают. Профиль не создан.");
+            return;
+        }
+
+        try
+        {
+            var profile = new LocalOrganizationProfile(
+                1, "MicroCRM Bridge", _settings.OrganizationName, _settings.ClientId,
+                _settings.ClientSecret, _settings.RedirectUri, _settings.MatchMode, DateTimeOffset.UtcNow);
+            var encrypted = OrganizationProfileCrypto.Encrypt(profile, password);
+            using var dialog = new SaveFileDialog { Filter = "Зашифрованный профиль MicroCRM (*.mcbprofile)|*.mcbprofile", FileName = "MicroCRM-Organization.mcbprofile" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(encrypted, new JsonSerializerOptions { WriteIndented = true }));
+            MessageBox.Show("Зашифрованный профиль организации создан. Сотрудникам нужно передать файл и пароль разными каналами. OAuth-токены в профиль не включаются.", "MicroCRM Bridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("Encrypted profile export failed: " + ex.GetType().Name);
+            MessageBox.Show("Не удалось создать профиль: " + ex.Message);
+        }
     }
 
     private void ShowFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
@@ -707,7 +864,7 @@ internal sealed class HelpForm : Form
             Перед началом
             • Нужен компьютер с Windows 11 и установленным MicroSIP.
             • Нужен личный доступ менеджера к нужному аккаунту amoCRM.
-            • Для работы через организационный сервер администратор должен заранее развернуть OAuth Broker и выдать профиль и персональное приглашение.
+            • Администратор должен один раз создать OAuth-интеграцию и передать зашифрованный профиль организации и пароль отдельно.
 
             Обычный порядок работы
             1. Импортируйте профиль организации, если его выдал администратор.
@@ -723,34 +880,33 @@ internal sealed class HelpForm : Form
             ИНСТРУКЦИЯ ДЛЯ МЕНЕДЖЕРА
 
             1. Импорт профиля
-            Нажмите «Импортировать профиль организации…» в верхней части окна и выберите файл .mcbprofile, который передал администратор. Проверьте название организации и адрес сервера в окне подтверждения. Не импортируйте файл, полученный из неизвестного источника.
+            Нажмите «Импортировать профиль организации…» в верхней части окна и выберите файл .mcbprofile, который передал администратор. Проверьте название организации в окне подтверждения. Не импортируйте файл, полученный из неизвестного источника.
 
             2. Адрес amoCRM
-            Введите домен своего аккаунта без https:// и без дополнительных путей: например company.amocrm.ru. У каждого менеджера должна быть собственная учётная запись amoCRM с необходимыми правами. Приглашение MicroCRM Bridge не создаёт аккаунт amoCRM и не заменяет вход в CRM.
+            Введите домен своего аккаунта без https:// и без дополнительных путей: например company.amocrm.ru. У каждого сотрудника должна быть собственная учётная запись amoCRM с необходимыми правами. Профиль организации не содержит пользовательские токены и не заменяет вход в CRM.
 
             3. Выбор браузера
             Выберите браузер, который установлен именно на этом компьютере. Обычно путь указывать не требуется: программа пытается найти браузер автоматически. Если автоматическое обнаружение не сработало, выберите «Другой браузер» и укажите EXE-файл через «Обзор…». Выбор браузера локальный и не меняет настройки коллег.
 
-            4. Активация и авторизация
-            Вставьте персональный одноразовый код приглашения от администратора и нажмите «Активировать доступ менеджера». После успешной активации код больше не нужен. Затем нажмите «Подключить amoCRM» и завершите авторизацию в выбранном браузере.
+            4. Авторизация amoCRM
+            Нажмите «Открыть авторизацию amoCRM» и войдите под своей учётной записью. После возврата на Redirect URI скопируйте полный URL из адресной строки браузера, вставьте его в поле «Полный URL возврата» и нажмите «Завершить подключение». У каждого сотрудника создаются собственные OAuth-токены.
 
             5. Подключение MicroSIP
             Нажмите «Найти автоматически», если конфигурация не определилась. Если найдено несколько файлов microsip.ini, выберите тот, который использует ваш MicroSIP. Ручной выбор нужен только для portable-версии или нестандартной установки. Затем нажмите «Подключить MicroSIP» и полностью перезапустите MicroSIP.
             """);
         AddTab(tabs, "Администратору", """
-            ИНСТРУКЦИЯ ДЛЯ АДМИНИСТРАТОРА
+            ИНСТРУКЦИЯ ДЛЯ АДМИНИСТРАТОРА — ЛОКАЛЬНЫЙ РЕЖИМ
 
-            До выдачи профиля необходимо развернуть серверную часть OAuth Broker на HTTPS-хосте и настроить переменные окружения из broker/appsettings.example.env. Храните BROKER_ADMIN_API_KEY, OAuth Client Secret и доступ к хранилищу только на сервере. Не помещайте секреты в профиль организации и не отправляйте их менеджерам.
+            1. В amoCRM один раз создайте интеграцию для вашей компании. Сохраните Client ID и Client Secret. Не используйте чужие ключи.
+            2. Укажите HTTPS Redirect URI в настройках интеграции. Он должен точно совпадать с адресом, который будет указан в MicroCRM Bridge. Для страницы возврата можно использовать статический HTML-файл oauth-callback.html, размещённый на бесплатном HTTPS-хостинге.
+            3. На компьютере администратора откройте MicroCRM Bridge, включите «Режим администратора», укажите название организации, Client ID, Client Secret и Redirect URI. Поле Broker URL оставьте пустым.
+            4. Нажмите «Экспорт профиля организации…». Придумайте длинный пароль. Программа создаст зашифрованный файл .mcbprofile.
+            5. Передайте сотрудникам файл и пароль разными каналами связи. Не публикуйте их в общих чатах и не отправляйте пароль вместе с файлом.
+            6. Каждый сотрудник импортирует профиль, указывает свой домен amoCRM, нажимает «Открыть авторизацию amoCRM» и входит под собственной учётной записью. Его токены сохраняются локально через Windows DPAPI.
 
-            Порядок подготовки
-            1. Создайте интеграцию amoCRM и укажите точный Redirect URI, который использует сервер: https://ВАШ-ДОМЕН/oauth/callback. Значение должно совпадать с настройкой интеграции символ в символ.
-            2. Разверните broker за HTTPS reverse proxy. Для текущей версии используйте один экземпляр сервера и постоянный защищённый том для данных.
-            3. Ограничьте ALLOWED_AMO_HOSTS доменами аккаунтов вашей организации. Сгенерируйте длинный случайный BROKER_ADMIN_API_KEY.
-            4. На административном компьютере используйте scripts/Admin-Console.ps1 для создания одноразовых приглашений, просмотра списка менеджеров и отзыва доступа.
-            5. В MicroCRM Bridge включите режим администратора, укажите название организации и HTTPS-адрес Broker, затем экспортируйте профиль .mcbprofile.
-            6. Передайте каждому менеджеру профиль и отдельный персональный код приглашения по защищённому каналу. Не используйте один код повторно.
+            В профиле нет access token и refresh token. Client Secret зашифрован паролем при передаче и хранении в файле, а после импорта защищается DPAPI. Важно: при работе программы секрет необходим для OAuth-обмена и потенциально может быть извлечён с компьютера с достаточными правами. Распространяйте профиль только доверенным сотрудникам. Если секрет скомпрометирован, перевыпустите его в amoCRM и создайте новый профиль.
 
-            Профиль содержит только название организации, HTTPS-адрес Broker и режим поиска. OAuth Client Secret, токены и административный ключ в него не включаются. Менеджер самостоятельно авторизует свою учётную запись amoCRM.
+            Для локального режима платный сервер OAuth Broker не требуется. Broker остаётся отдельным дополнительным режимом на будущее.
             """);
         AddTab(tabs, "Звонки и диагностика", """
             ПРОВЕРКА РАБОТЫ И РЕШЕНИЕ ПРОБЛЕМ

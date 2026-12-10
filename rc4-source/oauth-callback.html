@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>MicroCRM Bridge — OAuth callback</title>
+  <style>
+    :root { color-scheme: light dark; font-family: Segoe UI, system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
+    main { width: min(680px, calc(100% - 40px)); padding: 28px; border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); border-radius: 16px; box-sizing: border-box; }
+    h1 { font-size: 22px; margin: 0 0 12px; }
+    p { line-height: 1.55; }
+    code, textarea { font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 110px; padding: 12px; border: 1px solid GrayText; border-radius: 8px; background: Field; color: FieldText; }
+    button { margin-top: 12px; padding: 10px 16px; border: 0; border-radius: 8px; background: ButtonText; color: ButtonFace; font-weight: 600; cursor: pointer; }
+    .warning { color: #b45309; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>MicroCRM Bridge — возврат OAuth</h1>
+    <p>Если вы видите эту страницу после входа в amoCRM, авторизация перенаправила вас обратно в приложение.</p>
+    <p>Скопируйте полный адрес возврата и вставьте его в MicroCRM Bridge в поле «Полный URL возврата после входа в amoCRM». Не отправляйте этот адрес посторонним: в нём находится временный код авторизации.</p>
+    <textarea id="callback" readonly aria-label="Полный URL возврата"></textarea>
+    <button id="copy" type="button">Скопировать URL возврата</button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <p class="warning">Не закрывайте страницу, пока не вставите URL в MicroCRM Bridge. Код действует ограниченное время.</p>
+  </main>
+  <script>
+    const callback = document.getElementById('callback');
+    const status = document.getElementById('status');
+    const params = new URLSearchParams(location.search);
+    callback.value = location.href;
+    if (!params.has('code') || !params.has('state')) {
+      status.textContent = 'В URL не найдены code и state. Вернитесь в MicroCRM Bridge и начните авторизацию заново.';
+    } else {
+      status.textContent = 'Код авторизации получен. Нажмите кнопку, чтобы скопировать URL.';
+    }
+    document.getElementById('copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(callback.value);
+        status.textContent = 'URL скопирован. Вставьте его в MicroCRM Bridge.';
+      } catch {
+        callback.focus();
+        callback.select();
+        status.textContent = 'Автокопирование недоступно. Выделите текст и скопируйте его вручную.';
+      }
+    });
+  </script>
+</body>
+</html>

@@ -100,7 +100,7 @@ app.MapPost("/enroll", (EnrollRequest request) =>
 {
     if (string.IsNullOrWhiteSpace(request.InvitationCode)) return Results.BadRequest("Invitation code is required.");
     var result = managerStore.RedeemInvitation(Hash(request.InvitationCode.Trim()));
-    if (result is null) return Results.Unauthorized("Invitation is invalid, expired, or already used.");
+    if (result is null) return Results.Problem("Invitation is invalid, expired, or already used.", statusCode: StatusCodes.Status401Unauthorized);
     return Results.Ok(new { managerId = result.Value.Manager.Id, managerLabel = result.Value.Manager.Label, managerToken = result.Value.RawToken });
 });
 
@@ -124,7 +124,7 @@ app.MapGet("/oauth/callback", async (string? code, string? state, HttpContext co
 {
     if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(state) || !pending.TryRemove(state, out var auth)) return Results.BadRequest("OAuth state is missing, expired, or already used.");
     if (auth.ExpiresAt < DateTimeOffset.UtcNow) return Results.BadRequest("OAuth request expired. Start again from MicroCRM Bridge.");
-    if (!allowedHosts.Contains(auth.AccountHost) || !managerStore.IsActive(auth.ManagerId)) return Results.Unauthorized("Manager access was revoked during authorization.");
+    if (!allowedHosts.Contains(auth.AccountHost) || !managerStore.IsActive(auth.ManagerId)) return Results.Problem("Manager access was revoked during authorization.", statusCode: StatusCodes.Status401Unauthorized);
     using var tokenResponse = await http.PostAsJsonAsync("https://" + auth.AccountHost + "/oauth2/access_token", new
     {
         client_id = clientId, client_secret = clientSecret, grant_type = "authorization_code", code, redirect_uri = redirectUri

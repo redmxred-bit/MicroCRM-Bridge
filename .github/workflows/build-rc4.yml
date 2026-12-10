@@ -1,0 +1,60 @@
+name: Build MicroCRM Bridge RC4 (Windows x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - import/1.0.0-rc4-source
+    paths:
+      - .github/workflows/build-rc4.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout RC4 source
+        uses: actions/checkout@v4
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Validate RC4 package
+        shell: pwsh
+        working-directory: rc4-source
+        run: .\scripts\Verify-Package.ps1
+      - name: Publish Windows x64 desktop EXE
+        shell: pwsh
+        working-directory: rc4-source
+        run: dotnet publish .\src\MicroCRM.Bridge.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o .\publish
+      - name: Publish OAuth broker
+        shell: pwsh
+        working-directory: rc4-source
+        run: dotnet publish .\broker\MicroCRM.Broker.csproj -c Release -o .\broker\publish
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Build Windows installer
+        shell: pwsh
+        working-directory: rc4-source
+        run: iscc .\installer\MicroCRM-Bridge.iss
+      - name: Assemble release bundle
+        shell: pwsh
+        working-directory: rc4-source
+        run: |
+          New-Item -ItemType Directory -Force .\artifacts\bundle | Out-Null
+          Copy-Item .\publish\MicroCRM.Bridge.exe .\artifacts\bundle\
+          Copy-Item .\broker\publish .\artifacts\bundle\broker -Recurse
+          Copy-Item .\artifacts\installer\MicroCRM-Bridge-Setup-1.0.0-rc4.exe .\artifacts\bundle\
+          Compress-Archive -Path .\artifacts\bundle\* -DestinationPath .\artifacts\MicroCRM-Bridge-1.0.0-rc4-Windows-x64.zip -Force
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MicroCRM-Bridge-1.0.0-rc4-Windows-x64
+          if-no-files-found: error
+          path: |
+            rc4-source/publish/MicroCRM.Bridge.exe
+            rc4-source/artifacts/installer/MicroCRM-Bridge-Setup-1.0.0-rc4.exe
+            rc4-source/artifacts/MicroCRM-Bridge-1.0.0-rc4-Windows-x64.zip

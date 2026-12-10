@@ -342,7 +342,7 @@ internal sealed class MainForm : Form
     private bool SaveSettings(bool showMessage)
     {
         var redirectText = _redirectUri.Text.Trim();
-        if (!Uri.TryCreate(redirectText, UriKind.Absolute, out var redirect) || redirect.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(redirectText, UriKind.Absolute, out var redirect) || redirect.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(redirect.UserInfo) || !string.IsNullOrEmpty(redirect.Query) || !string.IsNullOrEmpty(redirect.Fragment))
         { MessageBox.Show("Redirect URI должен быть полным HTTPS-адресом, например https://example.com/."); return false; }
         var host = AmoHost.Normalize(_host.Text);
         if (!string.IsNullOrWhiteSpace(_host.Text) && host is null)
@@ -482,7 +482,8 @@ internal sealed class MainForm : Form
         }
         if (string.IsNullOrWhiteSpace(_settings.AccountHost) || string.IsNullOrWhiteSpace(_settings.ClientId) || string.IsNullOrWhiteSpace(_settings.ClientSecret) ||
             !Uri.TryCreate(code, UriKind.Absolute, out var callbackUri) ||
-            !string.Equals(callbackUri.GetLeftPart(UriPartial.Path).TrimEnd('/'), _settings.RedirectUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            !Uri.TryCreate(_settings.RedirectUri, UriKind.Absolute, out var registeredRedirect) ||
+            Uri.Compare(callbackUri, registeredRedirect, UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped, StringComparison.Ordinal) != 0)
         { MessageBox.Show("Вставь полный URL перенаправления amoCRM. Адрес должен совпадать с Redirect URI из профиля."); return; }
 
         var callbackValues = ParseOAuthQuery(callbackUri);

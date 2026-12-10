@@ -19,6 +19,11 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (args.Length > 0 && args[0].Equals("--self-test-profile-crypto", StringComparison.OrdinalIgnoreCase))
+        {
+            OrganizationProfileCrypto.RunSelfTests();
+            return;
+        }
         var settings = SettingsStore.Load();
 
         if (args.Length > 0 && args[0].Equals("--call-answer", StringComparison.OrdinalIgnoreCase))
@@ -995,6 +1000,35 @@ internal static class OrganizationProfileCrypto
             CryptographicOperations.ZeroMemory(key);
             CryptographicOperations.ZeroMemory(plaintext);
         }
+    }
+
+    public static void RunSelfTests()
+    {
+        var original = new LocalOrganizationProfile(
+            1, "MicroCRM Bridge", "Test Organization", "client-id-test",
+            "secret-that-must-not-leak", "https://example.org/oauth/callback",
+            "List", DateTimeOffset.UtcNow);
+        var encrypted = Encrypt(original, "a-strong-test-passphrase");
+        if (encrypted.Ciphertext.Contains(original.ClientSecret, StringComparison.Ordinal))
+            throw new InvalidOperationException("Profile self-test failed: plaintext secret leaked into ciphertext.");
+        var decrypted = Decrypt(encrypted, "a-strong-test-passphrase");
+        if (decrypted != original)
+            throw new InvalidOperationException("Profile self-test failed: encrypted profile round-trip differs.");
+
+        var rejectedWrongPassword = false;
+        try { _ = Decrypt(encrypted, "incorrect-passphrase"); }
+        catch (InvalidOperationException) { rejectedWrongPassword = true; }
+        if (!rejectedWrongPassword)
+            throw new InvalidOperationException("Profile self-test failed: incorrect password was accepted.");
+
+        var bytes = Convert.FromBase64String(encrypted.Ciphertext);
+        bytes[0] ^= 0x01;
+        var tampered = encrypted with { Ciphertext = Convert.ToBase64String(bytes) };
+        var rejectedTampering = false;
+        try { _ = Decrypt(tampered, "a-strong-test-passphrase"); }
+        catch (InvalidOperationException) { rejectedTampering = true; }
+        if (!rejectedTampering)
+            throw new InvalidOperationException("Profile self-test failed: modified ciphertext was accepted.");
     }
 
     public static LocalOrganizationProfile Decrypt(EncryptedOrganizationProfile profile, string password)

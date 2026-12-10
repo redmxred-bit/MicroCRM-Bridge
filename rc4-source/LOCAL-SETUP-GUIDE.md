@@ -7,6 +7,8 @@ This setup lets one administrator configure the amoCRM integration once and dist
 1. Create one OAuth integration in the company's amoCRM account.
 2. Set its Redirect URI to the HTTPS URL where the static `oauth-callback.html` page is hosted. The URI entered in MicroCRM Bridge must match the integration setting exactly.
 3. Host `oauth-callback.html` on a static HTTPS host. GitHub Pages or an existing company website can be used; no application server or database is required. The callback page only displays the returned URL and does not send the authorization code to a backend.
+
+   **Free GitHub Pages option for this repository:** after this change is merged, open repository Settings → Pages, select **Deploy from a branch**, choose branch `import/1.0.0-rc4-source` and folder `/ (root)`, then save. The callback URL will be `https://redmxred-bit.github.io/MicroCRM-Bridge/rc4-source/oauth-callback.html`. Use that exact URL as the Redirect URI in amoCRM and in the admin profile.
 4. Open MicroCRM Bridge on the administrator's PC and enable administrator mode.
 5. Enter the organization name, OAuth Client ID, OAuth Client Secret, and exact HTTPS Redirect URI. Leave Broker URL empty for local mode.
 6. Export the organization profile. Choose a long passphrase (at least 12 characters).

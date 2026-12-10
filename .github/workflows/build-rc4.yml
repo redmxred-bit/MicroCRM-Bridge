@@ -7,6 +7,10 @@ on:
       - import/1.0.0-rc4-source
     paths:
       - .github/workflows/build-rc4.yml
+      - rc4-source/src/**
+      - rc4-source/broker/**
+      - rc4-source/installer/**
+      - rc4-source/scripts/**
 
 permissions:
   contents: read

@@ -1,0 +1,31 @@
+name: Validate local organization profile branch
+
+on:
+  push:
+    branches:
+      - feature/local-organization-profile
+    paths:
+      - rc4-source/src/**
+      - rc4-source/scripts/**
+      - .github/workflows/validate-local-profile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Static package validation
+        shell: pwsh
+        working-directory: rc4-source
+        run: .\scripts\Verify-Package.ps1
+      - name: Compile desktop application
+        shell: pwsh
+        working-directory: rc4-source
+        run: dotnet build .\src\MicroCRM.Bridge.csproj -c Release -r win-x64 --no-restore

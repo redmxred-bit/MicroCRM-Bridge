@@ -791,6 +791,11 @@ internal sealed class MainForm : Form
     private void ExportOrganizationProfile()
     {
         if (!SaveSettings(false)) return;
+        if (!string.IsNullOrWhiteSpace(_settings.BrokerUrl))
+        {
+            MessageBox.Show("Для экспорта локального профиля очисти поле Broker URL. В этом режиме сотрудники подключаются напрямую к amoCRM без сервера.");
+            return;
+        }
         if (string.IsNullOrWhiteSpace(_settings.OrganizationName) ||
             string.IsNullOrWhiteSpace(_settings.ClientId) ||
             string.IsNullOrWhiteSpace(_settings.ClientSecret) ||

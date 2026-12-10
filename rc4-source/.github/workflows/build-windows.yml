@@ -1,0 +1,51 @@
+name: Build MicroCRM Bridge 1.0.0-rc4
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Validate source package
+        shell: pwsh
+        run: .\scripts\Verify-Package.ps1
+      - name: Build desktop client
+        run: dotnet publish .\src\MicroCRM.Bridge.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o .\publish
+      - name: Build OAuth broker
+        run: dotnet publish .\broker\MicroCRM.Broker.csproj -c Release -o .\broker\publish
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build Windows installer
+        run: iscc .\installer\MicroCRM-Bridge.iss
+      - name: Assemble release bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .\artifacts\bundle | Out-Null
+          Copy-Item .\publish\MicroCRM.Bridge.exe .\artifacts\bundle\
+          Copy-Item .\broker\publish .\artifacts\bundle\broker -Recurse
+          Copy-Item .\artifacts\installer\MicroCRM-Bridge-Setup-1.0.0-rc4.exe .\artifacts\bundle\
+          Compress-Archive -Path .\artifacts\bundle\* -DestinationPath .\artifacts\MicroCRM-Bridge-1.0.0-rc4-Windows-x64.zip -Force
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MicroCRM-Bridge-1.0.0-rc4-Windows-x64
+          path: |
+            .\artifacts\MicroCRM-Bridge-1.0.0-rc4-Windows-x64.zip
+            .\artifacts\installer\MicroCRM-Bridge-Setup-1.0.0-rc4.exe
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            .\artifacts\MicroCRM-Bridge-1.0.0-rc4-Windows-x64.zip
+            .\artifacts\installer\MicroCRM-Bridge-Setup-1.0.0-rc4.exe

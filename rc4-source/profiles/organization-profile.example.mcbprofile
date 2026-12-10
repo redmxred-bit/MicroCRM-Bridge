@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 3,
+  "product": "MicroCRM Bridge",
+  "organizationName": "Example Sales Team",
+  "brokerUrl": "https://bridge.example.com",
+  "defaultMatchMode": "List",
+  "createdUtc": "2026-12-10T00:00:00.0000000Z",
+  "securityNote": "Contains no shared secrets, OAuth client secret, manager token, or admin API key. Each employee must redeem a unique one-time invitation."
+}

@@ -1,0 +1,12 @@
+MicroCRM Bridge 1.0.0-rc4 static package checks
+
+- Desktop and broker runtime/assembly versions are aligned to 1.0.0-rc4.
+- Installer, CI workflow, README, deployment notes, and validation script use current release metadata.
+- Broker manager refresh tokens remain hash-bound to manager and tenant.
+- Built-in manager and administrator instructions remain present.
+- MicroSIP cmdCallAnswer passes the Caller ID as an appended command argument, consumed by --call-answer.
+
+Environment limitations:
+- .NET SDK/compiler is not installed in the packaging environment.
+- Windows Forms compilation, Inno Setup compilation, and live amoCRM/MicroSIP integration tests have not been run.
+- Run scripts/Verify-Package.ps1 and the Windows GitHub Actions workflow before treating this candidate as build-verified.

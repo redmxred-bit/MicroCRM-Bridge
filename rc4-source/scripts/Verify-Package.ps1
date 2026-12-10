@@ -45,9 +45,10 @@ if ($brokerProject -notmatch '<Version>1.0.0-rc4</Version>') { throw 'Broker ass
 if ($clientText -match 'extras\.Controls\.Add\(_importProfileButton') { throw 'Import profile button must remain in the first-run onboarding section.' }
 if ($clientText -notmatch 'BrowserOpener.TryOpen\(startResponse.Headers.Location.ToString\(\), settings') { throw 'OAuth browser selection is not used.' }
 if ($clientText -notmatch '/api/v4/contacts/\{contactId\}/links') { throw 'Contact-specific links endpoint is missing.' }
-if ($clientText -notmatch 'AesGcm\(key, 16\)' -or $clientText -notmatch 'Rfc2898DeriveBytes\.Pbkdf2') { throw 'Encrypted organization profile crypto is missing.' }
+$profileCryptoText = Get-Content (Join-Path $root 'src\OrganizationProfileSecurity.cs') -Raw
+if ($profileCryptoText -notmatch 'AesGcm\(key, 16\)' -or $profileCryptoText -notmatch 'Rfc2898DeriveBytes\.Pbkdf2') { throw 'Encrypted organization profile crypto is missing.' }
 if ($clientText -notmatch 'OAuthStatePending' -or $clientText -notmatch 'CryptographicOperations\.FixedTimeEquals') { throw 'Direct OAuth state validation is missing.' }
-if ($clientText -notmatch 'MicroCRM-Encrypted-Profile') { throw 'Encrypted local organization profile format is missing.' }
+if ($profileCryptoText -notmatch 'MicroCRM-Encrypted-Profile') { throw 'Encrypted local organization profile format is missing.' }
 if (-not (Test-Path (Join-Path $root 'oauth-callback.html'))) { throw 'Static OAuth callback page is missing.' }
 if ($clientText -match '/api/v4/leads/links\?filter%5Bto_entity_id%5D') { throw 'Invalid bulk lead-links query remains.' }
 Write-Host 'Package structure, profile-secret, UI-reference, and diagnostics checks passed.' -ForegroundColor Green
